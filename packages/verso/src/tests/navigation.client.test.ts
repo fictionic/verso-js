@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach, type MockInstance } from 'vitest';
-import { ClientNavigationManager, type StartNavigation } from '../core/client/navigation';
+import { ClientNavigationManager, type NavigationState, type StartNavigation } from '../core/client/navigation';
 import { Resolver, type RouteResolution } from '../core/common/resolver';
 import { silenced } from '../util/promise';
 import { tick } from './util/promise';
@@ -66,6 +66,57 @@ describe('ClientNavigationManager', () => {
         expect(state.routeName).toBe('page-a');
         expect(state.location).toBe('http://localhost/a');
       }
+    });
+  });
+
+  describe('hydration', () => {
+    beforeEach(() => {
+      manager = new ClientNavigationManager(resolver);
+    });
+
+    test('state is not readable before hydration', () => {
+      expect(() => manager.getState()).toThrow('prior to hydration');
+    });
+
+    test('hydration is idle with the resolved route during commit, and never emits pending', async () => {
+      const statuses: string[] = [];
+      manager.subscribe(() => statuses.push(manager.getState().status));
+      resolveRoute.mockResolvedValueOnce(makeResolution('home'));
+      let stateInCommit: NavigationState | undefined;
+      await manager.requestNavigation(makeStart('http://localhost/'), vi.fn(async () => {
+        stateInCommit = manager.getState();
+      }));
+      expect(stateInCommit).toEqual({ status: 'idle', routeName: 'home', location: 'http://localhost/' });
+      expect(statuses).not.toContain('pending');
+    });
+
+    test('a navigation that interrupts hydration before resolution emits pending, then idle', async () => {
+      const statuses: string[] = [];
+      manager.subscribe(() => statuses.push(manager.getState().status));
+      resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+      resolveRoute.mockResolvedValueOnce(makeResolution('page-b'));
+      const hydration = manager.requestNavigation(makeStart(), vi.fn(async () => {}));
+      const nav = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
+      await nav;
+      await silenced(hydration);
+      expect(statuses).toEqual(['pending', 'idle']);
+      expect(manager.getState()).toMatchObject({ status: 'idle', routeName: 'page-b' });
+    });
+
+    test('a navigation that interrupts hydration during commit emits pending, then idle', async () => {
+      const statuses: string[] = [];
+      manager.subscribe(() => statuses.push(manager.getState().status));
+      resolveRoute.mockResolvedValueOnce(makeResolution('home'));
+      resolveRoute.mockResolvedValueOnce(makeResolution('page-b'));
+      const commitGate = Promise.withResolvers<void>();
+      const hydration = manager.requestNavigation(makeStart(), () => commitGate.promise);
+      await tick(); // hydration resolves and enters commit
+      const nav = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
+      commitGate.resolve(); // the interrupted hydration commit finishes
+      await nav;
+      await silenced(hydration);
+      expect(statuses).toEqual(['idle', 'pending', 'idle']);
+      expect(manager.getState()).toMatchObject({ status: 'idle', routeName: 'page-b' });
     });
   });
 

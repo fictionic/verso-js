@@ -1,4 +1,4 @@
-import {getAbortPromise, initAbort} from "../common/abort";
+import {didAbort, getAbortPromise, initAbort} from "../common/abort";
 import {MAX_RECURSIVE_DEPTH} from "../common/constants";
 import type {StandardizedPage} from "../common/handler/Page";
 import {startClientRLS} from "../common/RequestLocalStorage";
@@ -24,13 +24,20 @@ export type NavigationState = |
     location: string;
   };
 
+type ResolutionHooks = {
+  onPreResolve: (req: Request) => void;
+  onPreCommit: (resolution: PageResolution) => void;
+  onPostCommit: (resolution: PageResolution) => void;
+};
+
 export class ClientNavigationManager {
   private waitForPendingDfd: PromiseWithResolvers<void>;
   private waitForIdleDfd: PromiseWithResolvers<void>;
   private taskRunner: TaskRunner;
   private listeners: Set<() => void>;
-  private state: NavigationState;
-  private hydrating: boolean;
+  private state: NavigationState | null;
+  private didStartHydration: boolean;
+  private didFinishInitialLoad: boolean;
   private resolutionDepth: number = 1; // doesn't need RLS because only one navigation runs at a time
 
   constructor(private resolver: Resolver) {
@@ -43,13 +50,9 @@ export class ClientNavigationManager {
       },
     });
     this.listeners = new Set();
-    this.state = {
-      status: 'pending',
-      requestedUrl: window.location.href,
-      // ^this might not be the right url but no one should be reading our
-      // state before we start hydration anyway
-    };
-    this.hydrating = true;
+    this.didStartHydration = false;
+    this.didFinishInitialLoad = false;
+    this.state = null; // null until hydration commit
     this.waitForPendingDfd = Promise.withResolvers();
     this.waitForPendingDfd.resolve();
     this.waitForIdleDfd = Promise.withResolvers();
@@ -67,21 +70,27 @@ export class ClientNavigationManager {
 
   async requestNavigation(start: StartNavigation, commit: CommitNavigation) {
     const task = () => {
+      const isHydration = !this.didStartHydration;
+      this.didStartHydration = true;
+      const {
+        onPreResolve,
+        onPreCommit,
+        onPostCommit,
+      } = this.getNavigationHooks(isHydration);
       startClientRLS();
       const abortController = new AbortController();
       const { signal } = abortController;
       initAbort(signal);
       const req = start(signal);
-      this.setPending(req.url);
+      onPreResolve(req);
       const promise = Promise.race([
         this.getPageResolution(req),
         getAbortPromise(),
       ])
-        .then(async (result) => {
-          await commit(result);
-          if (!signal.aborted) {
-            this.setIdle(result);
-          }
+        .then(async (resolution) => {
+          onPreCommit(resolution);
+          await commit(resolution);
+          onPostCommit(resolution);
         });
       return {
         promise,
@@ -107,7 +116,42 @@ export class ClientNavigationManager {
   }
 
   getState(): NavigationState {
+    if (!this.state) {
+      throw new Error("Cannot access navigation state prior to hydration");
+    }
     return this.state;
+  }
+
+  private getNavigationHooks(isHydration: boolean): ResolutionHooks {
+    if (isHydration) {
+      // the way we update the navigator state is different for hydration.
+      return {
+        // in the hydration pass, the navigator is 'idle', because we are just
+        // filling in the static server render, not doing an SPA transition.
+        onPreResolve: () => {},
+        onPreCommit: (resolution) => {
+          // we don't know the final route name or url until the resolver comes
+          // back.
+          this.setIdle(resolution);
+        },
+        onPostCommit: () => {},
+      };
+    } else {
+      // during navigations, we go pending right away, and then settle to idle
+      // once finished.
+      return {
+        onPreResolve: (req) => {
+          this.setPending(req.url);
+        },
+        onPreCommit: () => {},
+        onPostCommit: (resolution) => {
+          if (!didAbort()) {
+            // only go idle if we didn't get interrupted by a newer navigation.
+            this.setIdle(resolution);
+          }
+        },
+      };
+    }
   }
 
   private setPending(requestedUrl: string) {
@@ -183,7 +227,7 @@ export class ClientNavigationManager {
 
   private markNavigationStart() {
     this.waitForPendingDfd.resolve();
-    if (this.hydrating) {
+    if (!this.didFinishInitialLoad) {
       // we already primed the idle dfd in the constructor
       return;
     }
@@ -193,9 +237,7 @@ export class ClientNavigationManager {
   private markNavigationEnd() {
     this.waitForIdleDfd.resolve();
     this.waitForPendingDfd = Promise.withResolvers();
-    if (this.hydrating) {
-      this.hydrating = false;
-    }
+    this.didFinishInitialLoad = true;
   }
 
 }
