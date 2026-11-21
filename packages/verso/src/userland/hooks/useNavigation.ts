@@ -27,14 +27,16 @@ export function useRouteName(): string {
  * Returns the state of the navigator.
  */
 export function useNavigation(): NavigationState {
+  if (globalThis.IS_SERVER) {
+    return getServerNavigationState();
+  }
   const controller = getClientController();
+  const subscribe = controller.subscribeToNavigation.bind(controller);
+  const getSnapshot = controller.getNavigationState.bind(controller);
   return useSyncExternalStore(
-    // lambdas for autobinding
-    (listener) => controller.subscribeToNavigation(listener),
-    () => controller.getNavigationState(),
-    globalThis.IS_SERVER ?
-      () => getServerNavigationState() :
-      () => controller.getNavigationState(),
+    subscribe,
+    getSnapshot,
+    getSnapshot, // should match the server navigation state
   );
 }
 
