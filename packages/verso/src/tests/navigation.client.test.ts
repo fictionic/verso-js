@@ -191,6 +191,54 @@ describe('ClientNavigationManager', () => {
     });
   });
 
+  describe('failure before commit', () => {
+    test('a resolver failure reverts to the previous idle state', async () => {
+      const before = manager.getState();
+      const statuses: string[] = [];
+      manager.subscribe(() => statuses.push(manager.getState().status));
+      resolveRoute.mockRejectedValueOnce(new Error('boom'));
+      await expect(
+        manager.requestNavigation(makeStart('http://localhost/x'), vi.fn(async () => {})),
+      ).rejects.toThrow('boom');
+      expect(statuses).toEqual(['pending', 'idle']);
+      // the same object, so useSyncExternalStore sees no change from before the navigation
+      expect(manager.getState()).toBe(before);
+    });
+
+    test('a failure after superseding another navigation reverts to the last settled state', async () => {
+      const before = manager.getState();
+      resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+      resolveRoute.mockRejectedValueOnce(new Error('boom'));
+      const navA = manager.requestNavigation(makeStart('http://localhost/a'), vi.fn(async () => {}));
+      const navB = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
+      await expect(navB).rejects.toThrow('boom');
+      await silenced(navA);
+      expect(manager.getState()).toBe(before);
+    });
+
+    test('a superseded navigation does not revert', async () => {
+      const statuses: string[] = [];
+      manager.subscribe(() => statuses.push(manager.getState().status));
+      resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+      resolveRoute.mockResolvedValueOnce(makeResolution('page-b'));
+      const navA = manager.requestNavigation(makeStart('http://localhost/a'), vi.fn(async () => {}));
+      const navB = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
+      await navB;
+      await silenced(navA);
+      expect(statuses).toEqual(['pending', 'pending', 'idle']);
+    });
+
+    test('a commit failure does not revert', async () => {
+      resolveRoute.mockResolvedValueOnce(makeResolution('page-x'));
+      await expect(
+        manager.requestNavigation(makeStart('http://localhost/x'), vi.fn(async () => {
+          throw new Error('commit boom');
+        })),
+      ).rejects.toThrow('commit boom');
+      expect(manager.getState()).toEqual({ status: 'pending', requestedUrl: 'http://localhost/x' });
+    });
+  });
+
   describe('supersession', () => {
     test('the superseded navigation does not commit or go idle; the winner does', async () => {
       const commitA = vi.fn(async () => {});

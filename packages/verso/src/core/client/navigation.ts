@@ -26,6 +26,7 @@ export type NavigationState = |
 
 type ResolutionHooks = {
   onPreResolve: (req: Request) => void;
+  onFailResolve: () => void;
   onPreCommit: (resolution: PageResolution) => void;
   onPostCommit: (resolution: PageResolution) => void;
 };
@@ -36,6 +37,7 @@ export class ClientNavigationManager {
   private taskRunner: TaskRunner;
   private listeners: Set<() => void>;
   private state: NavigationState | null;
+  private lastIdleState: NavigationState | null;
   private didStartHydration: boolean;
   private didFinishInitialLoad: boolean;
   private resolutionDepth: number = 1; // doesn't need RLS because only one navigation runs at a time
@@ -53,6 +55,7 @@ export class ClientNavigationManager {
     this.didStartHydration = false;
     this.didFinishInitialLoad = false;
     this.state = null; // null until hydration commit
+    this.lastIdleState = null;
     this.waitForPendingDfd = Promise.withResolvers();
     this.waitForPendingDfd.resolve();
     this.waitForIdleDfd = Promise.withResolvers();
@@ -74,6 +77,7 @@ export class ClientNavigationManager {
       this.didStartHydration = true;
       const {
         onPreResolve,
+        onFailResolve,
         onPreCommit,
         onPostCommit,
       } = this.getNavigationHooks(isHydration);
@@ -91,6 +95,9 @@ export class ClientNavigationManager {
           onPreCommit(resolution);
           await commit(resolution);
           onPostCommit(resolution);
+        }, (err) => {
+          onFailResolve();
+          throw err;
         });
       return {
         promise,
@@ -129,6 +136,7 @@ export class ClientNavigationManager {
         // in the hydration pass, the navigator is 'idle', because we are just
         // filling in the static server render, not doing an SPA transition.
         onPreResolve: () => {},
+        onFailResolve: () => {},
         onPreCommit: (resolution) => {
           // we don't know the final route name or url until the resolver comes
           // back.
@@ -142,6 +150,12 @@ export class ClientNavigationManager {
       return {
         onPreResolve: (req) => {
           this.setPending(req.url);
+        },
+        onFailResolve: () => {
+          if (!didAbort() && this.lastIdleState) {
+            this.state = this.lastIdleState;
+            this.emit();
+          }
         },
         onPreCommit: () => {},
         onPostCommit: (resolution) => {
@@ -168,6 +182,7 @@ export class ClientNavigationManager {
       routeName,
       location: url,
     };
+    this.lastIdleState = this.state;
     this.emit();
   }
 
