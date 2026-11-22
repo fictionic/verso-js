@@ -18,10 +18,10 @@ describe('HistoryManager', () => {
     addEventListener.mockRestore();
   });
 
-  test('stampHistoryFrame merges into an existing object state', () => {
+  test('stampgFrame merges into an existing object state', () => {
     history.replaceState({ myKey: 'myValue' }, '');
     const manager = new HistoryManager(vi.fn());
-    manager.stampHistoryFrame({ reuseDom: false });
+    manager.stampFrame({ reuseDom: false });
 
     const state = window.history.state;
     expect(state.myKey).toBe('myValue');
@@ -29,27 +29,28 @@ describe('HistoryManager', () => {
     expect(state[VERSO_HISTORY_FRAME_KEY].options.reuseDom).toBe(false);
   });
 
-  test('stampHistoryFrame clobbers non-object state', () => {
+  test('stampgFrame clobbers non-object state', () => {
     history.replaceState('not an object', '');
     const manager = new HistoryManager(vi.fn());
-    manager.stampHistoryFrame({ reuseDom: true });
+    manager.stampFrame({ reuseDom: true });
 
     const state = window.history.state;
     expect(state[VERSO_HISTORY_FRAME_KEY]).toBeDefined();
     expect(state[VERSO_HISTORY_FRAME_KEY].options.reuseDom).toBe(true);
   });
 
-  test('pushFrame stamps reuseDom: true and pushes the url', () => {
+  // a Forward pop into the new frame reuses the options used to navigate to it
+  test.each([true, false])('pushFrame stores the navigation options (reuseDom: %s) and pushes the url', (reuseDom) => {
     const manager = new HistoryManager(vi.fn());
-    manager.pushFrame('/new-page');
+    manager.pushFrame('/new-page', { reuseDom });
 
-    expect(window.history.state[VERSO_HISTORY_FRAME_KEY].options.reuseDom).toBe(true);
+    expect(window.history.state[VERSO_HISTORY_FRAME_KEY].options).toEqual({ reuseDom });
     expect(window.location.pathname).toBe('/new-page');
   });
 
   test('getNavigateOptions returns options for a verso frame', () => {
     const manager = new HistoryManager(vi.fn());
-    manager.stampHistoryFrame({ reuseDom: true });
+    manager.stampFrame({ reuseDom: true });
 
     const opts = manager.getNavigateOptions();
     expect(opts).not.toBeNull();

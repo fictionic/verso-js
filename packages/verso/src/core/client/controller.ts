@@ -75,7 +75,7 @@ export class ClientController {
     // note that it's safe to reuse the dom here because the only way to pop
     // to this state is by doing a non-verso pushstate, then a popstate,
     // which means we're on the same page as before.
-    this.historyManager.stampHistoryFrame({ reuseDom: true });
+    this.historyManager.stampFrame({ reuseDom: true });
 
     // get the transitioners up to speed on the server render
     this.styleTransitioner.readServerStyles();
@@ -223,10 +223,16 @@ export class ClientController {
   async navigate(requestedUrl: string, direction: NavigationDirection, _options?: Partial<NavigateOptions>): Promise<void> {
     const options = this.fillNavigateOptions(_options);
     if (direction === 'PUSH') {
-      // stamp the outgoing frame with the history options used to navigate away, so we can reuse them in case we popstate back.
-      // TODO: what if the popstate skips links in the history chain? should we also track the url in the frame,
-      // and only use rely on the frame's reuseDom on navigations from that url?
-      this.historyManager.stampHistoryFrame(options);
+      // stamp the outgoing frame with the history options used to navigate
+      // away, so we can reuse them in case we popstate back.
+      // TODO: ideally we would track the options for both the incoming and
+      // outgoing navigations of each frame. currently this implementation
+      // chooses the wrong options if the user goes A->B->C->Back->Back->Forward
+      // (it picks the options for B->C for a navigation from A->B).
+      // there is also the case of a popstate that skips links in the history
+      // chain, but that is not possible to solve robustly.
+      // react-server does not attempt to solve either of these.
+      this.historyManager.stampFrame(options);
     }
 
     const start: StartNavigation = (signal) => {
@@ -239,7 +245,10 @@ export class ClientController {
 
     const commit: CommitNavigation = async ({ page, routeName, url: resolvedUrl }) => {
       if (direction === 'PUSH') {
-        this.historyManager.pushFrame(resolvedUrl);
+        // populate the new frame with the options that were used to navigate to
+        // it. on the next navigation, we will overwrite the frame with the
+        // options that were used to navigate away from it (see above).
+        this.historyManager.pushFrame(resolvedUrl, options);
       } else if (direction === 'POP') {
         if (resolvedUrl !== stripUrlHash(window.location.href)) {
           // probably the user history-popped to a route that only now resolves

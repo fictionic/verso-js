@@ -19,7 +19,7 @@ export class HistoryManager {
     window.addEventListener('popstate', this.onPopState.bind(this));
   }
 
-  stampHistoryFrame(options: NavigateOptions) {
+  stampFrame(options: NavigateOptions) {
     // we'll merge into the existing frame if we can.
     // otherwise we'll have to clobber it. "sorry folks" -gigabo
     const old: unknown = history.state;
@@ -32,9 +32,8 @@ export class HistoryManager {
     window.history.replaceState(merged, '');
   }
 
-  pushFrame(url: string) {
-    // just as with hydrate, we can safely put reuseDom in the initial frame
-    const frame = this.createVersoFrame({ reuseDom: true });
+  pushFrame(url: string, options: NavigateOptions) {
+    const frame = this.createVersoFrame(options);
     history.pushState(frame, '', url);
   }
 
