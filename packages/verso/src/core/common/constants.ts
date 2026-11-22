@@ -1,3 +1,4 @@
+export const PAGE_HEADER_META_ELEMENT_ATTR = 'data-verso-meta-element';
 export const PAGE_HEADER_STYLE_ELEMENT_ATTR = 'data-verso-style-element';
 export const PAGE_HEADER_LINK_ELEMENT_ATTR = 'data-verso-link-element';
 export const PAGE_HEADER_SCRIPT_ELEMENT_ATTR = 'data-verso-script-element';

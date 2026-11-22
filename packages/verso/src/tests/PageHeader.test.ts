@@ -9,6 +9,7 @@ import {
 } from '../core/common/handler/PageHeader.js';
 import {
   PAGE_HEADER_LINK_ELEMENT_ATTR,
+  PAGE_HEADER_META_ELEMENT_ATTR,
   PAGE_HEADER_STYLE_ELEMENT_ATTR,
 } from '../core/common/constants.js';
 
@@ -102,19 +103,19 @@ describe('getScriptAttrs', () => {
 });
 
 describe('getMetaTagAttrs', () => {
-  test('name variant includes name and content', () => {
+  test('name variant includes sentinel, name, and content', () => {
     const attrs = getMetaTagAttrs({ name: 'description', content: 'A great page' });
-    expect(attrs).toEqual({ name: 'description', content: 'A great page' });
+    expect(attrs).toEqual({ [PAGE_HEADER_META_ELEMENT_ATTR]: '', name: 'description', content: 'A great page' });
   });
 
-  test('property variant includes property and content', () => {
+  test('property variant includes sentinel, property, and content', () => {
     const attrs = getMetaTagAttrs({ property: 'og:title', content: 'My Title' });
-    expect(attrs).toEqual({ property: 'og:title', content: 'My Title' });
+    expect(attrs).toEqual({ [PAGE_HEADER_META_ELEMENT_ATTR]: '', property: 'og:title', content: 'My Title' });
   });
 
   test('httpEquiv variant uses http-equiv attribute name', () => {
     const attrs = getMetaTagAttrs({ httpEquiv: 'refresh', content: '5' });
-    expect(attrs).toEqual({ 'http-equiv': 'refresh', content: '5' });
+    expect(attrs).toEqual({ [PAGE_HEADER_META_ELEMENT_ATTR]: '', 'http-equiv': 'refresh', content: '5' });
   });
 
   test('httpEquiv variant does not include name or property', () => {

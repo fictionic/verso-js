@@ -1,0 +1,580 @@
+import { describe, test, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
+import { createElement, type ReactElement } from 'react';
+import type { ClientManifest } from '@verso-js/contract';
+
+// createRoot is not used on the hydrate path. It is mocked only because the
+// controller's module graph imports it.
+const { hydrateRoot, createRoot } = vi.hoisted(() => ({
+  hydrateRoot: vi.fn(),
+  createRoot: vi.fn(),
+}));
+vi.mock('react-dom/client', () => ({ hydrateRoot, createRoot }));
+
+const { nativeFetch } = vi.hoisted(() => ({ nativeFetch: vi.fn() }));
+vi.mock('../core/common/fetch/nativeFetch', () => ({ nativeFetch }));
+
+import { ClientController, type NavigateOptions } from '../core/client/controller';
+import { VERSO_HISTORY_FRAME_KEY } from '../core/client/history';
+import { Resolver, type RouteResolution } from '../core/common/resolver';
+import type { StandardizedPage } from '../core/common/handler/Page';
+import type { ClientSettings } from '../core/config';
+import {
+  VersoPipe,
+  REQUEST_DATA_KEY,
+  FETCH_CACHE_KEY,
+  FN_HYDRATE_ROOTS_UP_TO,
+  FN_SIGNAL_ROOTS_COMPLETE,
+  FN_RECEIVE_LATE_DATA_ARRIVAL,
+  FN_ABORT_HYDRATION,
+  FN_SIGNAL_END_OF_DATA,
+} from '../core/common/VersoPipe';
+import { Fetch } from '../core/common/fetch/Fetch';
+import type { CacheableRequest, CacheEntryData, DehydratedCache } from '../core/common/fetch/cache';
+import {
+  PAGE_ROOT_ELEMENT_ATTR,
+  PAGE_ELEMENT_TOKEN_IDX_ATTR,
+  PAGE_HEADER_LINK_ELEMENT_ATTR,
+  PAGE_HEADER_META_ELEMENT_ATTR,
+} from '../core/common/constants';
+import {tick} from './util/promise';
+import {stubPage} from './helpers/stubHandlers';
+
+function execPipeScript(html: string) {
+  const js = html.slice('<script>'.length, -'</script>'.length);
+  new Function('window', js)(window);
+}
+const writer = VersoPipe.writer(execPipeScript);
+
+function setupPipe(fetchCache: DehydratedCache = {}) {
+  writer.init();
+  writer.writeValue(REQUEST_DATA_KEY, {
+    method: 'GET',
+    url: window.location.href, // must match window.location for hydration to proceed
+    body: null,
+  });
+  writer.writeValue(FETCH_CACHE_KEY, fetchCache);
+}
+
+const hydrateUpTo = (n: number) => writer.callFn(FN_HYDRATE_ROOTS_UP_TO, [n]);
+const signalRootsComplete = () => writer.callFn(FN_SIGNAL_ROOTS_COMPLETE, []);
+const signalEndOfData = () => writer.callFn(FN_SIGNAL_END_OF_DATA, []);
+const abortHydration = () => writer.callFn(FN_ABORT_HYDRATION, []);
+const lateArrival = (req: CacheableRequest, data: CacheEntryData) =>
+  writer.callFn(FN_RECEIVE_LATE_DATA_ARRIVAL, [req, data]);
+
+function makeController(getElements: () => ReactElement[]) {
+  const resolver = new Resolver({}, () => null, []);
+  vi.spyOn(resolver, 'resolveRoute').mockResolvedValue({
+    kind: 'response',
+    routeName: 'home',
+    statusCode: 200,
+    handler: stubPage(getElements),
+  });
+  const settings: ClientSettings = { reuseDom: false };
+  return new ClientController(resolver, null, settings);
+}
+
+function plantRoot(i: number): HTMLElement {
+  const el = document.createElement('div');
+  el.setAttribute(PAGE_ROOT_ELEMENT_ATTR, '');
+  el.setAttribute(PAGE_ELEMENT_TOKEN_IDX_ATTR, String(i));
+  document.body.appendChild(el);
+  return el;
+}
+
+const cachedEntry = (text: string): DehydratedCache[string][number] => ({
+  aux: { method: 'GET', query: '', body: null },
+  data: { response: { body: { text }, status: 200 }, error: null, requesters: 1 },
+});
+
+const pendingEntry = (): DehydratedCache[string][number] => ({
+  aux: { method: 'GET', query: '', body: null },
+  data: { response: null, error: null, requesters: 1 },
+});
+
+beforeEach(() => {
+  document.body.innerHTML = '';
+  document.head.innerHTML = '';
+  Reflect.deleteProperty(window, '__versoPipe');
+  hydrateRoot.mockReset();
+  hydrateRoot.mockImplementation(() => ({ render: vi.fn(), unmount: vi.fn() }));
+  nativeFetch.mockReset();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  // navigate tests change the url, and setupPipe reads it
+  history.replaceState(null, '', '/');
+});
+
+describe('ClientController', () => {
+  describe('hydrate', () => {
+    describe('Hydration ordering', () => {
+      test('roots hydrate in document order', async () => {
+        setupPipe();
+        const nodes = [plantRoot(0), plantRoot(1)];
+        const controller = makeController(() => [createElement('div', {}, 'A'), createElement('div', {}, 'B')]);
+
+        const hydrating = controller.hydrate();
+        await tick();
+
+        hydrateUpTo(1);
+        signalRootsComplete();
+        await hydrating;
+
+        expect(hydrateRoot).toHaveBeenCalledTimes(2);
+        expect(hydrateRoot.mock.calls[0]![0]).toBe(nodes[0]);
+        expect(hydrateRoot.mock.calls[1]![0]).toBe(nodes[1]);
+      });
+
+      test('FN_HYDRATE_ROOTS_UP_TO triggers progressive hydration up to the specified index', async () => {
+        setupPipe();
+        plantRoot(0);
+        plantRoot(1);
+        const controller = makeController(() => [createElement('div', {}, 'A'), createElement('div', {}, 'B')]);
+
+        const hydrating = controller.hydrate();
+        await tick();
+
+        hydrateUpTo(0);
+        await tick();
+        expect(hydrateRoot).toHaveBeenCalledTimes(1);
+
+        hydrateUpTo(1);
+        await tick();
+        expect(hydrateRoot).toHaveBeenCalledTimes(2);
+
+        signalRootsComplete();
+        await hydrating;
+      });
+
+      test('all roots hydrated: the navigation manager settles to idle', async () => {
+        setupPipe();
+        plantRoot(0);
+        const controller = makeController(() => [createElement('div', {}, 'A')]);
+
+        const hydrating = controller.hydrate();
+        await tick();
+
+        let idled = false;
+        void window.__versoNavigation.waitForIdle().then(() => { idled = true; });
+
+        hydrateUpTo(0);
+        await tick();
+        expect(idled).toBe(false);
+
+        signalRootsComplete();
+        await hydrating;
+        await tick();
+        expect(idled).toBe(true);
+      });
+    });
+
+    describe('Fetch cache integration', () => {
+      test('dehydrated cache payload is rehydrated before any root hydrates', async () => {
+        const fetchCache: DehydratedCache = { '/api/data': [cachedEntry('{"cached":true}')] };
+        setupPipe(fetchCache);
+        plantRoot(0);
+        const controller = makeController(() => [createElement('div', {}, 'A')]);
+
+        const clientInitSpy = vi.spyOn(Fetch, 'clientInit');
+
+        const hydrating = controller.hydrate();
+        await tick();
+        hydrateUpTo(0);
+        signalRootsComplete();
+        await hydrating;
+
+        expect(clientInitSpy).toHaveBeenCalledWith(fetchCache);
+        expect(hydrateRoot).toHaveBeenCalledTimes(1);
+        expect(clientInitSpy.mock.invocationCallOrder[0]!).toBeLessThan(
+          hydrateRoot.mock.invocationCallOrder[0]!,
+        );
+      });
+
+      test('cache hit during hydration returns server data without a network request', async () => {
+        const fetchCache: DehydratedCache = { '/api/data': [cachedEntry('{"cached":true}')] };
+        setupPipe(fetchCache);
+        plantRoot(0);
+
+        let fetchPromise!: Promise<Response>;
+        const controller = makeController(() => {
+          fetchPromise = Fetch.fetch('/api/data');
+          return [createElement('div', {}, 'A')];
+        });
+
+        const hydrating = controller.hydrate();
+        await tick();
+        hydrateUpTo(0);
+        signalRootsComplete();
+        await hydrating;
+
+        const res = await fetchPromise;
+        expect(await res.text()).toBe('{"cached":true}');
+        expect(nativeFetch).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('Late arrival handling', () => {
+      test('FN_RECEIVE_LATE_DATA_ARRIVAL resolves a pending client-side fetch promise', async () => {
+        const fetchCache: DehydratedCache = { '/api/late': [pendingEntry()] };
+        setupPipe(fetchCache);
+        plantRoot(0);
+
+        let latePromise!: Promise<Response>;
+        const controller = makeController(() => {
+          latePromise = Fetch.fetch('/api/late');
+          return [createElement('div', {}, 'A')];
+        });
+
+        const hydrating = controller.hydrate();
+        await tick();
+        hydrateUpTo(0);
+        await tick();
+
+        lateArrival(
+          { url: '/api/late', method: 'GET', body: null },
+          { response: { body: { text: '{"late":true}' }, status: 200 }, error: null, requesters: 1 },
+        );
+
+        const res = await latePromise;
+        expect(await res.text()).toBe('{"late":true}');
+
+        void hydrating; // never settles, because FN_SIGNAL_ROOTS_COMPLETE is not sent
+      });
+
+      test('late arrival after roots complete (before end-of-data) is delivered through the pipe', async () => {
+        const fetchCache: DehydratedCache = { '/api/late': [pendingEntry()] };
+        setupPipe(fetchCache);
+        plantRoot(0);
+
+        let latePromise!: Promise<Response>;
+        const controller = makeController(() => {
+          latePromise = Fetch.fetch('/api/late');
+          return [createElement('div', {}, 'A')];
+        });
+
+        const hydrating = controller.hydrate();
+        await tick();
+        hydrateUpTo(0);
+        signalRootsComplete();
+        await hydrating;
+
+        lateArrival(
+          { url: '/api/late', method: 'GET', body: null },
+          { response: { body: { text: '{"late":true}' }, status: 200 }, error: null, requesters: 1 },
+        );
+
+        const res = await latePromise;
+        expect(await res.text()).toBe('{"late":true}');
+      });
+
+      test('FN_SIGNAL_END_OF_DATA removes the pipe global', async () => {
+        setupPipe();
+        plantRoot(0);
+        const controller = makeController(() => [createElement('div', {}, 'A')]);
+
+        const hydrating = controller.hydrate();
+        await tick();
+        hydrateUpTo(0);
+        signalRootsComplete();
+        await hydrating;
+        expect('__versoPipe' in window).toBe(true);
+
+        signalEndOfData();
+        await tick();
+        expect('__versoPipe' in window).toBe(false);
+      });
+    });
+
+    describe('Abort and error recovery', () => {
+      test('abortHydration via pipe skips pending roots; already-hydrated roots remain functional', async () => {
+        setupPipe();
+        plantRoot(0);
+        plantRoot(1);
+        const controller = makeController(() => [createElement('div', {}, 'A'), createElement('div', {}, 'B')]);
+
+        const hydrating = controller.hydrate();
+        await tick();
+
+        hydrateUpTo(0);
+        await tick();
+        expect(hydrateRoot).toHaveBeenCalledTimes(1);
+        const root0 = hydrateRoot.mock.results[0]!.value as { unmount: ReturnType<typeof vi.fn> };
+
+        abortHydration();
+        signalRootsComplete();
+        await hydrating;
+
+        expect(hydrateRoot).toHaveBeenCalledTimes(1);
+        expect(root0.unmount).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe('navigate', () => {
+    // in prod, the transition needs the route in the manifest. no stylesheets,
+    // because jsdom never fires load for a <link>.
+    const noAssets = { scripts: [], stylesheets: [] };
+    const manifest: ClientManifest = {
+      global: noAssets,
+      routes: { a: noAssets, b: noAssets, c: noAssets },
+    };
+
+    function makeNavController(settings: ClientSettings = { reuseDom: false }) {
+      const resolver = new Resolver({}, () => null, []);
+      const resolveRoute = vi.spyOn(resolver, 'resolveRoute');
+      const controller = new ClientController(resolver, manifest, settings);
+      return { controller, resolveRoute };
+    }
+
+    function pageAt(routeName: string, page: Partial<StandardizedPage> = {}): RouteResolution {
+      return { kind: 'response', routeName, statusCode: 200, handler: { ...stubPage(() => []), ...page } };
+    }
+
+    function redirectTo(redirectLocation: string): RouteResolution {
+      return { kind: 'response', routeName: 'redirect', statusCode: 302, redirectLocation };
+    }
+
+    const frame = (options: NavigateOptions) => ({ [VERSO_HISTORY_FRAME_KEY]: { options } });
+
+    // jsdom fires popstate for history.back() in a later task
+    async function goBack() {
+      const popped = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }));
+      history.back();
+      await popped;
+    }
+
+    beforeEach(() => {
+      // a push removes the forward entries that earlier tests left, so a
+      // later push always adds 1 to history.length
+      history.pushState(null, '', '/');
+      vi.spyOn(console, 'info').mockImplementation(() => {}); // redirect logs
+    });
+
+    describe('history', () => {
+      test('a PUSH stamps the outgoing frame and pushes a frame with the navigation options', async () => {
+        const { controller, resolveRoute } = makeNavController({ reuseDom: false });
+        history.replaceState(frame({ reuseDom: false }), '', '/a');
+        const lengthBefore = history.length;
+        resolveRoute.mockResolvedValueOnce(pageAt('b'));
+
+        await controller.navigate('/b', 'PUSH', { reuseDom: true });
+
+        expect(window.location.pathname).toBe('/b');
+        expect(history.length).toBe(lengthBefore + 1);
+        expect(history.state).toEqual(frame({ reuseDom: true }));
+        await goBack();
+        expect(window.location.pathname).toBe('/a');
+        expect(history.state).toEqual(frame({ reuseDom: true }));
+      });
+
+      test('a PUSH without options uses the ClientSettings', async () => {
+        const { controller, resolveRoute } = makeNavController({ reuseDom: false });
+        history.replaceState(frame({ reuseDom: true }), '', '/a');
+        resolveRoute.mockResolvedValueOnce(pageAt('b'));
+
+        await controller.navigate('/b', 'PUSH');
+
+        expect(history.state).toEqual(frame({ reuseDom: false }));
+        await goBack();
+        expect(history.state).toEqual(frame({ reuseDom: false }));
+      });
+
+      test('a PUSH that resolves to a redirect pushes the redirect target', async () => {
+        const { controller, resolveRoute } = makeNavController();
+        history.replaceState(frame({ reuseDom: false }), '', '/a');
+        const lengthBefore = history.length;
+        resolveRoute.mockResolvedValueOnce(redirectTo('/c')).mockResolvedValueOnce(pageAt('c'));
+
+        await controller.navigate('/b', 'PUSH');
+
+        expect(window.location.pathname).toBe('/c');
+        expect(history.length).toBe(lengthBefore + 1);
+      });
+
+      test('a POP to the current url does not change the history', async () => {
+        const { controller, resolveRoute } = makeNavController();
+        // the frame the browser popped into
+        history.replaceState(frame({ reuseDom: false }), '', '/b');
+        const stateBefore: unknown = history.state;
+        const lengthBefore = history.length;
+        resolveRoute.mockResolvedValueOnce(pageAt('b'));
+
+        await controller.navigate('/b', 'POP', { reuseDom: false });
+
+        expect(window.location.pathname).toBe('/b');
+        expect(history.length).toBe(lengthBefore);
+        expect(history.state).toEqual(stateBefore);
+      });
+
+      test('a POP that resolves to a redirect replaces the url and commits', async () => {
+        const { controller, resolveRoute } = makeNavController();
+        // the frame the browser popped into
+        history.replaceState(frame({ reuseDom: false }), '', '/a');
+        const stateBefore: unknown = history.state;
+        const lengthBefore = history.length;
+        resolveRoute.mockResolvedValueOnce(redirectTo('/c')).mockResolvedValueOnce(pageAt('c'));
+
+        await controller.navigate('/a', 'POP', { reuseDom: false });
+
+        expect(window.location.pathname).toBe('/c');
+        expect(history.length).toBe(lengthBefore); // replaced, not pushed
+        expect(history.state).toEqual(stateBefore); // the frame is kept
+        expect(controller.getNavigationState()).toMatchObject({ status: 'idle', routeName: 'c' });
+      });
+
+      test('a failure before commit does not push a frame', async () => {
+        const { controller, resolveRoute } = makeNavController();
+        history.replaceState(frame({ reuseDom: false }), '', '/a');
+        const lengthBefore = history.length;
+        resolveRoute.mockRejectedValueOnce(new Error('boom'));
+
+        await expect(controller.navigate('/b', 'PUSH')).rejects.toThrow('boom');
+
+        expect(window.location.pathname).toBe('/a');
+        expect(history.length).toBe(lengthBefore);
+      });
+    });
+
+    describe('head and body', () => {
+      test('replaces the title, the verso link tags, the meta tags, and the body classes', async () => {
+        const { controller, resolveRoute } = makeNavController();
+        document.title = 'Old title';
+        // as the server renders them
+        document.head.insertAdjacentHTML(
+          'beforeend',
+          `<meta charset="utf-8">`
+          + `<link ${PAGE_HEADER_LINK_ELEMENT_ATTR} rel="canonical" href="/a">`
+          + `<meta ${PAGE_HEADER_META_ELEMENT_ATTR} name="description" content="old">`,
+        );
+        // not verso's, so they stay
+        const charset = document.head.querySelector('meta[charset]');
+        const appLink = document.createElement('link');
+        appLink.rel = 'preconnect';
+        appLink.href = 'https://cdn.example.com';
+        const appMeta = document.createElement('meta');
+        appMeta.name = 'theme-color';
+        appMeta.content = 'red';
+        document.head.append(appLink, appMeta);
+        document.body.className = 'old';
+        resolveRoute.mockResolvedValueOnce(pageAt('b', {
+          getTitle: () => 'New title',
+          getLinkTags: () => [{ rel: 'canonical', href: '/b' }],
+          getMetaTags: () => [{ name: 'description', content: 'new' }],
+          getBodyClasses: () => ['x', 'y'],
+        }));
+
+        await controller.navigate('/b', 'PUSH');
+
+        expect(document.title).toBe('New title');
+        const versoLinks = [...document.head.querySelectorAll(`link[${PAGE_HEADER_LINK_ELEMENT_ATTR}]`)];
+        expect(versoLinks.map((l) => l.getAttribute('href'))).toEqual(['/b']);
+        const versoMetas = [...document.head.querySelectorAll(`meta[${PAGE_HEADER_META_ELEMENT_ATTR}]`)];
+        expect(versoMetas.map((m) => [m.getAttribute('name'), m.getAttribute('content')])).toEqual([['description', 'new']]);
+        expect(document.head.contains(charset)).toBe(true);
+        expect(document.head.contains(appLink)).toBe(true);
+        expect(document.head.contains(appMeta)).toBe(true);
+        expect(document.body.className).toBe('x y');
+      });
+
+      test('a page with no title sets an empty title', async () => {
+        const { controller, resolveRoute } = makeNavController();
+        document.title = 'Old title';
+        resolveRoute.mockResolvedValueOnce(pageAt('b'));
+
+        await controller.navigate('/b', 'PUSH');
+
+        expect(document.title).toBe('');
+      });
+
+      // a noscript meta tag has no effect while javascript runs
+      test('does not add noscript meta tags, and leaves the noscript tags of the server', async () => {
+        const { controller, resolveRoute } = makeNavController();
+        // as the server renders it
+        document.head.insertAdjacentHTML(
+          'beforeend',
+          `<noscript><meta ${PAGE_HEADER_META_ELEMENT_ATTR} name="robots" content="server"></noscript>`,
+        );
+        const serverNoscript = document.head.querySelector('noscript');
+        resolveRoute.mockResolvedValueOnce(pageAt('b', {
+          getMetaTags: () => [{ name: 'robots', content: 'client', noscript: true }],
+        }));
+
+        await controller.navigate('/b', 'PUSH');
+
+        expect([...document.head.querySelectorAll('noscript')]).toEqual([serverNoscript]);
+        expect(document.head.querySelector('meta[name="robots"]')).toBeNull();
+      });
+    });
+
+    test('a navigation does not read the hydration fetch cache', async () => {
+      const { controller, resolveRoute } = makeNavController();
+      Fetch.clientInit({ '/api/data': [cachedEntry('cached')] });
+      nativeFetch.mockResolvedValue(new Response('network'));
+      let fetchPromise!: Promise<Response>;
+      resolveRoute.mockResolvedValueOnce(pageAt('b', {
+        getElements: () => {
+          fetchPromise = Fetch.fetch('/api/data');
+          return [];
+        },
+      }));
+
+      await controller.navigate('/b', 'PUSH');
+
+      expect(await (await fetchPromise).text()).toBe('network');
+    });
+
+    describe('popstate', () => {
+      let addEventListener: MockInstance<typeof window.addEventListener>;
+
+      beforeEach(() => {
+        addEventListener = vi.spyOn(window, 'addEventListener');
+      });
+
+      // HistoryManager has no way to remove its popstate listener
+      afterEach(() => {
+        for (const [type, listener] of addEventListener.mock.calls) {
+          window.removeEventListener(type, listener);
+        }
+      });
+
+      // hydrate() installs the popstate listener
+      async function hydrated() {
+        const { controller, resolveRoute } = makeNavController();
+        setupPipe();
+        resolveRoute.mockResolvedValueOnce(pageAt('a'));
+        const hydrating = controller.hydrate();
+        await tick();
+        signalRootsComplete();
+        await hydrating;
+        return controller;
+      }
+
+      function popInto(url: string, options: NavigateOptions) {
+        history.pushState(frame(options), '', url);
+        window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+      }
+
+      test('a popstate into a verso frame navigates with the frame options', async () => {
+        const controller = await hydrated();
+        const navigate = vi.spyOn(controller, 'navigate').mockResolvedValue();
+
+        popInto('/b?q=1', { reuseDom: false });
+
+        await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith('/b?q=1', 'POP', { reuseDom: false }));
+      });
+
+      test('a failed popstate navigation is logged', async () => {
+        const controller = await hydrated();
+        const err = new Error('nav failed');
+        vi.spyOn(controller, 'navigate').mockRejectedValue(err);
+        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+        popInto('/b', { reuseDom: false });
+
+        await vi.waitFor(() => expect(errSpy).toHaveBeenCalledWith('[verso] navigation failed', err));
+      });
+    });
+  });
+});

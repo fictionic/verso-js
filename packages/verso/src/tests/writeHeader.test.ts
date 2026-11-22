@@ -4,6 +4,7 @@ import type {StandardizedPage, PageOptionalMethods} from '../core/common/handler
 import {
   PAGE_HEADER_STYLE_ELEMENT_ATTR,
   PAGE_HEADER_LINK_ELEMENT_ATTR,
+  PAGE_HEADER_META_ELEMENT_ATTR,
 } from '../core/common/constants';
 import {stubPage} from './helpers/stubHandlers';
 
@@ -39,7 +40,7 @@ describe('writeHeader', () => {
       });
       const html = await collect(page);
       const charsetIdx = html.indexOf('<meta charset="utf-8">');
-      const metaIdx = html.indexOf('<meta name=');
+      const metaIdx = html.indexOf(`<meta ${PAGE_HEADER_META_ELEMENT_ATTR} name=`);
       const titleIdx = html.indexOf('<title>');
       // the sentinel attr is first, which tells link tags from stylesheet links
       const linkIdx = html.indexOf(`<link ${PAGE_HEADER_LINK_ELEMENT_ATTR}`);
@@ -74,21 +75,21 @@ describe('writeHeader', () => {
       const html = await collect(makePage({
         getMetaTags: () => [{name: 'description', content: 'A page'}],
       }));
-      expect(html).toContain('<meta name="description" content="A page">');
+      expect(html).toContain(`<meta ${PAGE_HEADER_META_ELEMENT_ATTR} name="description" content="A page">`);
     });
 
     test('property meta tag renders <meta property=... content=...>', async () => {
       const html = await collect(makePage({
         getMetaTags: () => [{property: 'og:title', content: 'OG Title'}],
       }));
-      expect(html).toContain('<meta property="og:title" content="OG Title">');
+      expect(html).toContain(`<meta ${PAGE_HEADER_META_ELEMENT_ATTR} property="og:title" content="OG Title">`);
     });
 
     test('noscript: true wraps the meta in <noscript>', async () => {
       const html = await collect(makePage({
         getMetaTags: () => [{name: 'robots', content: 'noindex', noscript: true}],
       }));
-      expect(html).toContain('<noscript><meta name="robots" content="noindex"></noscript>');
+      expect(html).toContain(`<noscript><meta ${PAGE_HEADER_META_ELEMENT_ATTR} name="robots" content="noindex"></noscript>`);
     });
   });
 
@@ -150,7 +151,7 @@ describe('writeHeader', () => {
       });
       const html = await collect(page);
       expect(html).toContain('<title>Async Title</title>');
-      expect(html).toContain('<meta name="author"');
+      expect(html).toContain(`<meta ${PAGE_HEADER_META_ELEMENT_ATTR} name="author"`);
     });
   });
 });

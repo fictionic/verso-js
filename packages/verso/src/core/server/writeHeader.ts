@@ -2,12 +2,17 @@ import {getLinkTagAttrs, getMetaTagAttrs, getStyleAttrs} from "../common/handler
 import type {StandardizedPage, Stylesheet, LinkTag, MetaTag, Attrs} from "../common/handler/Page";
 
 export async function writeHeader(page: StandardizedPage, write: (html: string) => void) {
-  write('<meta charset="utf-8">'); // doesn't affect the browser but nice to have
+  write(CHARSET_UTF8);
   write(renderMetaTags(await page.getMetaTags()));
   write(renderTitle(await page.getTitle()));
   write(renderLinkTags(await page.getLinkTags()));
   write(renderStylesheets(await page.getStylesheets()));
 }
+
+// this is redundant with the Content-Type header in a streaming response, but
+// it is helpful when loading the page from a static HTML file.
+// must be within the first 1024 bytes.
+const CHARSET_UTF8 = '<meta charset="utf-8">';
 
 function renderMetaTags(tags: MetaTag[]): string {
   return tags.map(t => {

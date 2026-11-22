@@ -5,6 +5,7 @@ import {scheduleRootRender} from "../common/components/Root";
 import {
   PAGE_ELEMENT_TOKEN_IDX_ATTR,
   PAGE_HEADER_LINK_ELEMENT_ATTR,
+  PAGE_HEADER_META_ELEMENT_ATTR,
   PAGE_ROOT_ELEMENT_ATTR,
 } from "../common/constants";
 import {
@@ -262,9 +263,8 @@ export class ClientController {
       document.title = await page.getTitle() ?? ''; // no way to unset title; technically sort of non-isomorphic
 
       // update links. can just blindly throw away old ones and add new ones
-      document.querySelectorAll(`[${PAGE_HEADER_LINK_ELEMENT_ATTR}]`).forEach(node => {
-        node.parentNode?.removeChild(node);
-      });
+      document.querySelectorAll(`[${PAGE_HEADER_LINK_ELEMENT_ATTR}]`)
+        .forEach(node => node.remove());
       const linkTags = await page.getLinkTags();
       linkTags.forEach((link) => {
         const node = document.createElement('link');
@@ -272,8 +272,11 @@ export class ClientController {
         document.head.appendChild(node);
       });
 
-      // update meta tags. throw away old ones and add new ones
-      document.head.querySelectorAll('meta').forEach(node => node.parentNode?.removeChild(node));
+      // update meta tags. throw away old ones and add new ones.
+      // some of them might be wrapped in noscript tags, but we can just leave
+      // those alone, since they won't apply if javascript is enabled.
+      document.head.querySelectorAll(`[${PAGE_HEADER_META_ELEMENT_ATTR}]`)
+        .forEach(node => node.remove());
       const metaTags = await page.getMetaTags();
       metaTags.forEach((tag) => renderMetaTag(tag));
 
@@ -320,15 +323,16 @@ export class ClientController {
 }
 
 function renderMetaTag(tag: MetaTag) {
+  if (tag.noscript) {
+    // no point in adding a tag that can't have an effect. we know javascript is
+    // enabled if our code is running. this is arguably technically
+    // non-isomorphic, but it does not affect behavior outside of raw HTML
+    // inspection.
+    return;
+  }
   const meta = document.createElement('meta');
   for (const [k, v] of Object.entries(getMetaTagAttrs(tag))) {
     meta.setAttribute(k, v);
   }
-  if (tag.noscript) {
-    const noscript = document.createElement('noscript');
-    noscript.appendChild(meta);
-    document.head.appendChild(noscript);
-  } else {
-    document.head.appendChild(meta);
-  }
+  document.head.appendChild(meta);
 }

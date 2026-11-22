@@ -1,4 +1,4 @@
-import {PAGE_HEADER_LINK_ELEMENT_ATTR, PAGE_HEADER_SCRIPT_ELEMENT_ATTR, PAGE_HEADER_STYLE_ELEMENT_ATTR} from "../constants";
+import {PAGE_HEADER_LINK_ELEMENT_ATTR, PAGE_HEADER_META_ELEMENT_ATTR, PAGE_HEADER_SCRIPT_ELEMENT_ATTR, PAGE_HEADER_STYLE_ELEMENT_ATTR} from "../constants";
 
 export type Attrs = Record<string, string>;
 
@@ -81,7 +81,9 @@ export type MetaTag = &
 // excluding 'charset' because we hardcode it in writeHeader
 
 export function getMetaTagAttrs(meta: MetaTag): Attrs {
-  const attrs: Attrs = {};
+  const attrs: Attrs = {
+    [PAGE_HEADER_META_ELEMENT_ATTR]: '',
+  };
   if ('name' in meta)      attrs.name = meta.name;
   if ('property' in meta)  attrs.property = meta.property;
   if ('httpEquiv' in meta) attrs['http-equiv'] = meta.httpEquiv;
