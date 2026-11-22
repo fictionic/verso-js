@@ -154,52 +154,24 @@ describe('ClientNavigationManager', () => {
       ).rejects.toThrow('max resolution depth exceeded');
       expect(commit).not.toHaveBeenCalled();
     });
-
-    test('rejects when the resolution is not a response', async () => {
-      resolveRoute.mockResolvedValueOnce({ kind: 'not-found' });
-      const commit = vi.fn(async () => {});
-      await expect(
-        manager.requestNavigation(makeStart(), commit),
-      ).rejects.toThrow('resolution failed');
-      expect(commit).not.toHaveBeenCalled();
-    });
-
-    test('rejects a response with no handler', async () => {
-      resolveRoute.mockResolvedValueOnce({ kind: 'response', routeName: 'x', statusCode: 200 });
-      await expect(
-        manager.requestNavigation(makeStart(), vi.fn(async () => {})),
-      ).rejects.toThrow('no page handler');
-    });
-
-    test('rejects a non-page handler', async () => {
-      resolveRoute.mockResolvedValueOnce({
-        kind: 'response',
-        routeName: 'x',
-        statusCode: 200,
-        handler: stubEndpoint(),
-      });
-      await expect(
-        manager.requestNavigation(makeStart(), vi.fn(async () => {})),
-      ).rejects.toThrow('only supports page handlers');
-    });
-
-    test('propagates a genuine resolver error', async () => {
-      resolveRoute.mockRejectedValueOnce(new Error('boom'));
-      await expect(
-        manager.requestNavigation(makeStart(), vi.fn(async () => {})),
-      ).rejects.toThrow('boom');
-    });
   });
 
   describe('failure before commit', () => {
-    test('a resolver failure reverts to the previous idle state', async () => {
+    test.each<[string, () => Promise<RouteResolution>, string]>([
+      ['a resolver error', async () => { throw new Error('boom'); }, 'boom'],
+      ['no route match', async () => ({ kind: 'not-found' }), 'resolution failed'],
+      ['a response with no handler', async () => ({ kind: 'response', routeName: 'x', statusCode: 200 }), 'no page handler'],
+      ['an endpoint', async () => ({ kind: 'response', routeName: 'x', statusCode: 200, handler: stubEndpoint() }), 'only supports page handlers'],
+    ])('%s rejects and reverts to the previous idle state', async (_, resolve, message) => {
       const before = manager.getState();
       const statuses: string[] = [];
       manager.subscribe(() => statuses.push(manager.getState().status));
-      resolveRoute.mockRejectedValueOnce(new Error('boom'));
+      resolveRoute.mockImplementationOnce(resolve);
+      const commit = vi.fn(async () => {});
       await expect(
-        manager.requestNavigation(makeStart('http://localhost/x'), vi.fn(async () => {})),
-      ).rejects.toThrow('boom');
+        manager.requestNavigation(makeStart('http://localhost/x'), commit),
+      ).rejects.toThrow(message);
+      expect(commit).not.toHaveBeenCalled();
       expect(statuses).toEqual(['pending', 'idle']);
       // the same object, so useSyncExternalStore sees no change from before the navigation
       expect(manager.getState()).toBe(before);
