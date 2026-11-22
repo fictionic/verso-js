@@ -3,6 +3,7 @@ import {MAX_RECURSIVE_DEPTH} from "../common/constants";
 import type {StandardizedPage} from "../common/handler/Page";
 import {startClientRLS} from "../common/RequestLocalStorage";
 import type {Resolver} from "../common/resolver";
+import {setWindowLocation} from "./location";
 import {isInterruption, TaskRunner} from "./task";
 
 export type StartNavigation = (signal: AbortSignal) => Request;
@@ -221,7 +222,7 @@ export class ClientNavigationManager {
           // TODO: log a loud error if this happens during hydration, since that
           // indicates a non-isomorphic case?
           console.info(`[verso] Following cross-origin redirect to ${redirectLocation}`);
-          window.location.href = redirectLocation;
+          setWindowLocation(redirectLocation);
           return new Promise<never>(() => {});
         }
       }

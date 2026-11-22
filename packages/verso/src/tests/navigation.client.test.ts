@@ -5,6 +5,11 @@ import { silenced } from '../util/promise';
 import { tick } from './util/promise';
 import { stubEndpoint, stubPage } from './helpers/stubHandlers';
 
+const { setWindowLocation } = vi.hoisted(() => ({
+  setWindowLocation: vi.fn<typeof import('../core/client/location').setWindowLocation>(),
+}));
+vi.mock('../core/client/location', () => ({ setWindowLocation }));
+
 function makeResolution(routeName = 'home'): RouteResolution {
   return {
     kind: 'response',
@@ -138,6 +143,20 @@ describe('ClientNavigationManager', () => {
         expect(state.routeName).toBe('new');
         expect(state.location).toBe(redirectLocation);
       }
+    });
+
+    test('follows a cross-origin redirect by setting the window location, without commit or revert', async () => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const redirectLocation = 'https://other.example.com/x';
+      resolveRoute.mockResolvedValueOnce({ kind: 'response', routeName: 'old', statusCode: 302, redirectLocation });
+      const commit = vi.fn(async () => {});
+      // never settles; the browser leaves the page
+      void manager.requestNavigation(makeStart('http://localhost/old'), commit);
+      await vi.waitFor(() => expect(setWindowLocation).toHaveBeenCalledWith(redirectLocation));
+      await tick();
+      expect(commit).not.toHaveBeenCalled();
+      expect(manager.getState()).toEqual({ status: 'pending', requestedUrl: 'http://localhost/old' });
+      info.mockRestore();
     });
 
     test('rejects a same-origin redirect loop at the max resolution depth', async () => {
