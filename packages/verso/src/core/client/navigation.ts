@@ -206,22 +206,23 @@ export class ClientNavigationManager {
         const url = new URL(redirectLocation, window.location.origin);
         if (url.origin === window.location.origin) {
           const newReq = new Request(redirectLocation, {
-            // if we're in hydrate, the controller will bail out
-            // as soon as we come back with a different url.
-            // so we can assume we're in navigate. in this case,
-            // we know the request is a GET and that there's no body.
+            // if we're in hydrate, the controller will bail out as soon as we
+            // come back with a different url. so we can assume we're in
+            // navigate. in this case, we know the request is a GET and that
+            // there's no body.
             signal: req.signal,
           });
-          // I'm not sure why a page would attempt to navigate to a url
-          // that returns a 3XX redirect server-side, but we might as well
-          // do something reasonable here, so we recurse
+          console.info(`[verso] Following redirect to ${redirectLocation}`);
           return await Promise.race([
             this.getPageResolution(newReq),
             getAbortPromise(),
           ]);
         } else {
+          // TODO: log a loud error if this happens during hydration, since that
+          // indicates a non-isomorphic case?
+          console.info(`[verso] Following cross-origin redirect to ${redirectLocation}`);
           window.location.href = redirectLocation;
-          return Promise.reject(new Error('cross-origin redirect'));
+          return new Promise<never>(() => {});
         }
       }
       if (!handler) {

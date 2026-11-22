@@ -100,6 +100,48 @@ describe('Link', () => {
     });
   });
 
+  describe('links the browser handles', () => {
+    // fireEvent returns false when the handler called preventDefault
+    function click(href: string): boolean {
+      render(<Link href={href}>Go</Link>);
+      return fireEvent.click(screen.getByRole('link', { name: 'Go' }), { button: 0 });
+    }
+
+    test.each([
+      'https://other.example.com/about',
+      '//other.example.com/about',
+      'mailto:someone@example.com',
+    ])('%s is not intercepted', (href) => {
+      expect(click(href)).toBe(true);
+      expect(mockNavigateTo).not.toHaveBeenCalled();
+    });
+
+    test('a hash-only href is not intercepted', () => {
+      expect(click('#section')).toBe(true);
+      expect(mockNavigateTo).not.toHaveBeenCalled();
+    });
+
+    test('the current path with a hash is not intercepted', () => {
+      expect(click(`${window.location.pathname}#section`)).toBe(true);
+      expect(mockNavigateTo).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('links Link intercepts', () => {
+    test('a same-origin absolute URL is intercepted', () => {
+      const href = new URL('/about', window.location.origin).href;
+      render(<Link href={href}>Go</Link>);
+      expect(fireEvent.click(screen.getByRole('link', { name: 'Go' }), { button: 0 })).toBe(false);
+      expect(mockNavigateTo).toHaveBeenCalledWith(href, { reuseDom: undefined });
+    });
+
+    test('another path with a hash is intercepted', () => {
+      render(<Link href="/other#section">Go</Link>);
+      expect(fireEvent.click(screen.getByRole('link', { name: 'Go' }), { button: 0 })).toBe(false);
+      expect(mockNavigateTo).toHaveBeenCalledWith('/other#section', { reuseDom: undefined });
+    });
+  });
+
   test('rest props spread onto anchor; href is set', () => {
     render(
       <Link href="/about" className="nav-link" id="my-link">Go</Link>,

@@ -38,6 +38,10 @@ export class HistoryManager {
     history.pushState(frame, '', url);
   }
 
+  replaceFrame(url: string) {
+    history.replaceState(window.history.state, '', url);
+  }
+
   getNavigateOptions(): NavigateOptions | null {
     const frame: unknown = window.history.state;
     if (!this.isVersoFrame(frame)) {

@@ -242,7 +242,10 @@ export class ClientController {
         this.historyManager.pushFrame(resolvedUrl);
       } else if (direction === 'POP') {
         if (resolvedUrl !== stripUrlHash(window.location.href)) {
-          throw new Error("[verso] resolved URL did not match current URL! how did this happen? aborting navigation.");
+          // probably the user history-popped to a route that only now resolves
+          // to a redirect, perhaps because of a session timeout. ensure the URL
+          // bar is correct, then continue.
+          this.historyManager.replaceFrame(resolvedUrl);
         }
       }
 
