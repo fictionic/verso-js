@@ -9,6 +9,17 @@ globalThis.IS_DEV = false;
 // The pass comes from each project's `provide` in versoProjects().
 globalThis.IS_SERVER = inject('versoPass') === 'server';
 
+if (!globalThis.IS_SERVER) {
+  // polyfill node's Request class to resolve relative URLs against
+  // document.baseURI, as the Fetch version does.
+  const NodeRequest = globalThis.Request;
+  globalThis.Request = class Request extends NodeRequest {
+    constructor(input: RequestInfo | URL, init?: RequestInit) {
+      super(typeof input === 'string' ? new URL(input, document.baseURI) : input, init);
+    }
+  };
+}
+
 // Let React's act() (used by testHydration) flush without warning that the
 // environment is "not configured to support act".
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
