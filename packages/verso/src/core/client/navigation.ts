@@ -41,7 +41,6 @@ export class ClientNavigationManager {
   private lastIdleState: NavigationState | null;
   private didStartHydration: boolean;
   private didFinishInitialLoad: boolean;
-  private resolutionDepth: number = 1; // doesn't need RLS because only one navigation runs at a time
 
   constructor(private resolver: Resolver) {
     this.taskRunner = new TaskRunner({
@@ -88,11 +87,12 @@ export class ClientNavigationManager {
       initAbort(signal);
       const req = start(signal);
       onPreResolve(req);
-      const promise = Promise.race([
-        this.getPageResolution(req),
-        getAbortPromise(),
-      ])
+      const promise = this.getPageResolution(req)
         .then(async (resolution) => {
+          if (req.signal.aborted) {
+            // a new navigation was triggered; don't commit this one
+            throw req.signal.reason;
+          }
           onPreCommit(resolution);
           await commit(resolution);
           onPostCommit(resolution);
@@ -194,52 +194,51 @@ export class ClientNavigationManager {
   /**
    * Wrapper around Resolver.resolveRoute() tailored to ClientController
    */
-  private async getPageResolution(req: Request): Promise<PageResolution> {
-    try {
-      if (this.resolutionDepth > MAX_RECURSIVE_DEPTH) {
-        throw new Error('max resolution depth exceeded!');
-      }
-      this.resolutionDepth++;
-      const resolution = await this.resolver.resolveRoute(req);
-      if (resolution.kind !== 'response') throw new Error('resolution failed; aborting');
-      const { routeName, redirectLocation, handler } = resolution;
-      if (redirectLocation) {
-        const url = new URL(redirectLocation, window.location.origin);
-        if (url.origin === window.location.origin) {
-          const newReq = new Request(redirectLocation, {
-            // if we're in hydrate, the controller will bail out as soon as we
-            // come back with a different url. so we can assume we're in
-            // navigate. in this case, we know the request is a GET and that
-            // there's no body.
-            signal: req.signal,
-          });
-          console.info(`[verso] Following redirect to ${redirectLocation}`);
-          return await Promise.race([
-            this.getPageResolution(newReq),
-            getAbortPromise(),
-          ]);
-        } else {
-          // TODO: log a loud error if this happens during hydration, since that
-          // indicates a non-isomorphic case?
-          console.info(`[verso] Following cross-origin redirect to ${redirectLocation}`);
-          setWindowLocation(redirectLocation);
-          return new Promise<never>(() => {});
-        }
-      }
-      if (!handler) {
-        throw new Error('resolver returned success but with no page handler. did you forget to set hasBody?');
-      }
-      if (handler.type !== 'page') {
-        throw new Error(`client-side navigation only supports page handlers, got ${handler.type}`);
-      }
-      return {
-        page: handler,
-        routeName,
-        url: new URL(req.url, window.location.origin).href,
-      };
-    } finally {
-      this.resolutionDepth--;
+  private async getPageResolution(req: Request, depth = 1): Promise<PageResolution> {
+    if (depth > MAX_RECURSIVE_DEPTH) {
+      throw new Error('max resolution depth exceeded!');
     }
+    const resolution = await this.resolver.resolveRoute(req);
+    if (resolution.kind !== 'response') throw new Error('resolution failed; aborting');
+    const { routeName, redirectLocation, handler } = resolution;
+    if (redirectLocation) {
+      const url = new URL(redirectLocation, window.location.origin);
+      if (url.origin === window.location.origin) {
+        if (req.signal.aborted) {
+          // don't follow the redirect if there's a new navigation about to run
+          throw req.signal.reason;
+        }
+        const newReq = new Request(redirectLocation, {
+          // if we're in hydrate, the controller will bail out as soon as we
+          // come back with a different url. so we can assume we're in
+          // navigate. in this case, we know the request is a GET and that
+          // there's no body.
+          signal: req.signal,
+        });
+        console.info(`[verso] Following redirect to ${redirectLocation}`);
+        return await this.getPageResolution(newReq, depth + 1);
+      } else {
+        // TODO: log a loud error if this happens during hydration, since that
+        // indicates a non-isomorphic case?
+        console.info(`[verso] Following cross-origin redirect to ${redirectLocation}`);
+        setWindowLocation(redirectLocation);
+        // return the abort promise instead of an unresolvable promise only in
+        // case the redirect is to a resource that doesn't immediately unload
+        // the page, like a download or a 204
+        return getAbortPromise();
+      }
+    }
+    if (!handler) {
+      throw new Error('resolver returned success but with no page handler. did you forget to set hasBody?');
+    }
+    if (handler.type !== 'page') {
+      throw new Error(`client-side navigation only supports page handlers, got ${handler.type}`);
+    }
+    return {
+      page: handler,
+      routeName,
+      url: new URL(req.url, window.location.origin).href,
+    };
   }
 
   private markNavigationStart() {

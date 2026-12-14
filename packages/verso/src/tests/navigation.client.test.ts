@@ -1,8 +1,9 @@
 import { describe, test, expect, vi, beforeEach, type MockInstance } from 'vitest';
 import { ClientNavigationManager, type NavigationState, type StartNavigation } from '../core/client/navigation';
 import { Resolver, type RouteResolution } from '../core/common/resolver';
+import { getRLS } from '../core/common/RequestLocalStorage';
 import { silenced } from '../util/promise';
-import { tick } from './util/promise';
+import { tick, untilAborted } from './util/promise';
 import { stubEndpoint, stubPage } from './helpers/stubHandlers';
 
 const { setWindowLocation } = vi.hoisted(() => ({
@@ -17,6 +18,12 @@ function makeResolution(routeName = 'home'): RouteResolution {
     statusCode: 200,
     handler: stubPage(() => []),
   };
+}
+
+// a resolution that stays pending until its navigation is aborted, then
+// rejects. models app code that honors the abort signal, as Fetch does.
+function untilNavigationAborted(req: Request): Promise<never> {
+  return untilAborted(req.signal);
 }
 
 function makeStart(
@@ -46,7 +53,7 @@ describe('ClientNavigationManager', () => {
 
   describe('a single navigation', () => {
     test('sets pending state with the requested url while resolution is in flight', async () => {
-      resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+      resolveRoute.mockImplementationOnce(untilNavigationAborted);
       const nav = manager.requestNavigation(makeStart('http://localhost/slow'), vi.fn(async () => {}));
 
       // setPending runs before requestNavigation yields
@@ -98,7 +105,7 @@ describe('ClientNavigationManager', () => {
     test('a navigation that interrupts hydration before resolution emits pending, then idle', async () => {
       const statuses: string[] = [];
       manager.subscribe(() => statuses.push(manager.getState().status));
-      resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+      resolveRoute.mockImplementationOnce(untilNavigationAborted);
       resolveRoute.mockResolvedValueOnce(makeResolution('page-b'));
       const hydration = manager.requestNavigation(makeStart(), vi.fn(async () => {}));
       const nav = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
@@ -159,6 +166,23 @@ describe('ClientNavigationManager', () => {
       info.mockRestore();
     });
 
+    test('a navigation after a cross-origin redirect can start', async () => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const redirectLocation = 'https://other.example.com/download';
+      resolveRoute
+        .mockResolvedValueOnce({ kind: 'response', routeName: 'old', statusCode: 302, redirectLocation })
+        .mockResolvedValueOnce(makeResolution('b'));
+      const navA = manager.requestNavigation(makeStart('http://localhost/old'), vi.fn(async () => {}));
+      await vi.waitFor(() => expect(setWindowLocation).toHaveBeenCalledWith(redirectLocation));
+
+      // the page did not unload, for example because the url gave a download
+      await manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
+      await silenced(navA);
+
+      expect(manager.getState()).toMatchObject({ status: 'idle', routeName: 'b' });
+      info.mockRestore();
+    });
+
     test('rejects a same-origin redirect loop at the max resolution depth', async () => {
       const redirectLocation = new URL('/loop', window.location.origin).href;
       let calls = 0;
@@ -198,7 +222,7 @@ describe('ClientNavigationManager', () => {
 
     test('a failure after superseding another navigation reverts to the last settled state', async () => {
       const before = manager.getState();
-      resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+      resolveRoute.mockImplementationOnce(untilNavigationAborted);
       resolveRoute.mockRejectedValueOnce(new Error('boom'));
       const navA = manager.requestNavigation(makeStart('http://localhost/a'), vi.fn(async () => {}));
       const navB = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
@@ -210,7 +234,7 @@ describe('ClientNavigationManager', () => {
     test('a superseded navigation does not revert', async () => {
       const statuses: string[] = [];
       manager.subscribe(() => statuses.push(manager.getState().status));
-      resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+      resolveRoute.mockImplementationOnce(untilNavigationAborted);
       resolveRoute.mockResolvedValueOnce(makeResolution('page-b'));
       const navA = manager.requestNavigation(makeStart('http://localhost/a'), vi.fn(async () => {}));
       const navB = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
@@ -235,7 +259,7 @@ describe('ClientNavigationManager', () => {
       const commitA = vi.fn(async () => {});
       const commitB = vi.fn(async () => {});
 
-      resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+      resolveRoute.mockImplementationOnce(untilNavigationAborted);
       resolveRoute.mockResolvedValueOnce(makeResolution('page-b'));
 
       const navA = manager.requestNavigation(makeStart(), commitA);
@@ -254,7 +278,7 @@ describe('ClientNavigationManager', () => {
     });
 
     test('requestNavigation for the superseded navigation resolves rather than rejects', async () => {
-      resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+      resolveRoute.mockImplementationOnce(untilNavigationAborted);
       resolveRoute.mockResolvedValueOnce(makeResolution());
 
       const navA = manager.requestNavigation(makeStart(), vi.fn(async () => {}));
@@ -268,7 +292,7 @@ describe('ClientNavigationManager', () => {
       let signalA: AbortSignal | undefined;
       const startA = makeStart('http://localhost/', (s) => { signalA = s; });
 
-      resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+      resolveRoute.mockImplementationOnce(untilNavigationAborted);
       resolveRoute.mockResolvedValueOnce(makeResolution());
 
       const navA = manager.requestNavigation(startA, vi.fn(async () => {}));
@@ -280,6 +304,89 @@ describe('ClientNavigationManager', () => {
 
       await navB;
       await silenced(navA);
+    });
+  });
+
+  // the client RLS is one global, so the app code of an interrupted navigation
+  // must settle before the next navigation starts
+  describe('abandoned resolution', () => {
+    test('a newer navigation waits for the abandoned resolution to settle', async () => {
+      const gateA = Promise.withResolvers<void>();
+      const commitA = vi.fn(async () => {});
+      const commitB = vi.fn(async () => {});
+      resolveRoute
+        .mockImplementationOnce(async () => {
+          await gateA.promise; // app code in A that has not stopped yet
+          return makeResolution('a');
+        })
+        .mockResolvedValueOnce(makeResolution('b'));
+
+      const navA = manager.requestNavigation(makeStart('http://localhost/a'), commitA);
+      const navB = manager.requestNavigation(makeStart('http://localhost/b'), commitB);
+      await tick();
+      expect(resolveRoute).toHaveBeenCalledTimes(1); // B has not started
+
+      gateA.resolve();
+      await navB;
+      await silenced(navA);
+
+      expect(commitA).not.toHaveBeenCalled();
+      expect(commitB).toHaveBeenCalledTimes(1);
+      expect(manager.getState()).toMatchObject({ status: 'idle', routeName: 'b' });
+    });
+
+    test('an aborted navigation does not follow a redirect', async () => {
+      const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const gateA = Promise.withResolvers<void>();
+      const redirectLocation = new URL('/a2', window.location.origin).href;
+      resolveRoute.mockImplementation(async (req) => {
+        const path = new URL(req.url).pathname;
+        if (path === '/a') {
+          await gateA.promise; // A's app code settles after B aborted A
+          return { kind: 'response', routeName: 'a', statusCode: 302, redirectLocation };
+        }
+        return makeResolution(path);
+      });
+
+      const navA = manager.requestNavigation(makeStart('http://localhost/a'), vi.fn(async () => {}));
+      const navB = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
+      gateA.resolve();
+      await navB;
+      await silenced(navA);
+
+      const requested = resolveRoute.mock.calls.map(([req]) => new URL(req.url).pathname);
+      expect(requested).toEqual(['/a', '/b']);
+      info.mockRestore();
+    });
+
+    test('a resolution that settles after a newer navigation started does not use its RLS', async () => {
+      const RLS = getRLS<{ owner?: string }>();
+      const gateA = Promise.withResolvers<void>();
+      const gateB = Promise.withResolvers<void>();
+      let ownerSeenByB: string | undefined;
+      resolveRoute
+        .mockImplementationOnce(async () => {
+          await gateA.promise;
+          RLS().owner = 'A'; // app code in A, after B started
+          return makeResolution('a');
+        })
+        .mockImplementationOnce(async () => {
+          RLS().owner = 'B';
+          await gateB.promise;
+          ownerSeenByB = RLS().owner;
+          return makeResolution('b');
+        });
+
+      const navA = manager.requestNavigation(makeStart('http://localhost/a'), vi.fn(async () => {}));
+      const navB = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
+      await tick(); // enough for B to start, if it does not wait for A
+      gateA.resolve();
+      await tick();
+      gateB.resolve();
+      await navB;
+      await silenced(navA);
+
+      expect(ownerSeenByB).toBe('B');
     });
   });
 
@@ -346,7 +453,7 @@ describe('ClientNavigationManager', () => {
         void next.then(() => { idle = true; });
 
         const resolutionB = Promise.withResolvers<RouteResolution>();
-        resolveRoute.mockReturnValueOnce(new Promise<RouteResolution>(() => {}));
+        resolveRoute.mockImplementationOnce(untilNavigationAborted);
         resolveRoute.mockReturnValueOnce(resolutionB.promise);
 
         const navA = manager.requestNavigation(makeStart(), vi.fn(async () => {}));
