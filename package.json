@@ -18,10 +18,13 @@
   ],
   "scripts": {
     "build": "bun run --filter '*' build",
-    "typecheck": "bun run --filter '*' typecheck"
+    "typecheck": "bun run --filter '*' typecheck",
+    "lint": "eslint ."
   },
   "devDependencies": {
+    "eslint": "^10.7.0",
     "tsup": "^8.5.1",
-    "typescript": "5"
+    "typescript": "5",
+    "typescript-eslint": "^8.64.0"
   }
 }

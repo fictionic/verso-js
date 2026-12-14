@@ -305,6 +305,72 @@ describe('ClientNavigationManager', () => {
       await navB;
       await silenced(navA);
     });
+
+    test('a navigation superseded during its commit does not go idle', async () => {
+      const states: NavigationState[] = [];
+      manager.subscribe(() => states.push(manager.getState()));
+      const commitGate = Promise.withResolvers<void>();
+      let committingA = false;
+      resolveRoute
+        .mockResolvedValueOnce(makeResolution('a'))
+        .mockResolvedValueOnce(makeResolution('b'));
+
+      const navA = manager.requestNavigation(makeStart('http://localhost/a'), async () => {
+        committingA = true;
+        await commitGate.promise;
+      });
+      await vi.waitFor(() => expect(committingA).toBe(true));
+      const navB = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
+      commitGate.resolve();
+      await navB;
+      await silenced(navA);
+
+      expect(states.map((s) => s.status)).toEqual(['pending', 'pending', 'idle']);
+      expect(states).not.toContainEqual(expect.objectContaining({ status: 'idle', routeName: 'a' }));
+    });
+
+    test('a burst of requests runs only the first and the last; pending follows the newest', async () => {
+      const states: NavigationState[] = [];
+      manager.subscribe(() => states.push(manager.getState()));
+      resolveRoute.mockImplementation(async (req) => {
+        const path = new URL(req.url).pathname;
+        if (path === '/a') return untilNavigationAborted(req);
+        return makeResolution(path.slice(1));
+      });
+      const commitA = vi.fn(async () => {});
+      const commitB = vi.fn(async () => {});
+      const commitC = vi.fn(async () => {});
+
+      const navA = manager.requestNavigation(makeStart('http://localhost/a'), commitA);
+      const navB = manager.requestNavigation(makeStart('http://localhost/b'), commitB);
+      const navC = manager.requestNavigation(makeStart('http://localhost/c'), commitC);
+      await navC;
+      await navB;
+      await silenced(navA);
+
+      expect(resolveRoute.mock.calls.map(([req]) => new URL(req.url).pathname)).toEqual(['/a', '/c']);
+      expect(commitA).not.toHaveBeenCalled();
+      expect(commitB).not.toHaveBeenCalled();
+      expect(commitC).toHaveBeenCalledTimes(1);
+      expect(states).toEqual([
+        { status: 'pending', requestedUrl: 'http://localhost/a' },
+        { status: 'pending', requestedUrl: 'http://localhost/c' },
+        { status: 'idle', routeName: 'c', location: 'http://localhost/c' },
+      ]);
+    });
+  });
+
+  describe('subscribe', () => {
+    test('an unsubscribed listener gets no more emits', async () => {
+      const listener = vi.fn();
+      const unsubscribe = manager.subscribe(listener);
+      unsubscribe();
+      resolveRoute.mockResolvedValueOnce(makeResolution('a'));
+
+      await manager.requestNavigation(makeStart('http://localhost/a'), vi.fn(async () => {}));
+
+      expect(listener).not.toHaveBeenCalled();
+    });
   });
 
   // the client RLS is one global, so the app code of an interrupted navigation
@@ -433,6 +499,29 @@ describe('ClientNavigationManager', () => {
 
         resolution.resolve(makeResolution());
         await nav;
+        await expect(wait).resolves.toBeUndefined();
+      });
+
+      test('stays pending when a navigation interrupts hydration, until the navigation settles', async () => {
+        manager = new ClientNavigationManager(resolver);
+        const wait = window.__versoNavigation.waitForIdle();
+        let idle = false;
+        void wait.then(() => { idle = true; });
+        const resolutionB = Promise.withResolvers<RouteResolution>();
+        resolveRoute
+          .mockImplementationOnce(untilNavigationAborted)
+          .mockReturnValueOnce(resolutionB.promise);
+
+        const hydration = manager.requestNavigation(makeStart(), vi.fn(async () => {}));
+        const nav = manager.requestNavigation(makeStart('http://localhost/b'), vi.fn(async () => {}));
+        // hydration is interrupted and has settled, and the navigation has started
+        await vi.waitFor(() => expect(resolveRoute).toHaveBeenCalledTimes(2));
+        await tick();
+        expect(idle).toBe(false);
+
+        resolutionB.resolve(makeResolution('b'));
+        await nav;
+        await silenced(hydration);
         await expect(wait).resolves.toBeUndefined();
       });
     });
