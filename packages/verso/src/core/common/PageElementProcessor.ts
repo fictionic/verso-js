@@ -3,21 +3,8 @@ import {TOKEN, tokenizeElements, type PageElementToken} from '../common/tokenize
 import {scheduleRootRender} from './components/Root';
 import type {MaybePromise} from '../../util/promise';
 import type {RenderableHTMLAttributes} from './components/attrs';
-import {getAbortPromise} from './abort';
+import {didAbort, getAbortPromise} from './abort';
 import {exhaustive} from '../../util/invariant';
-
-const TOKEN_STATUS = {
-  PENDING: 'PENDING',
-  RENDERED: 'RENDERED',
-  PROCESSED: 'PROCESSED',
-  ABORTED: 'ABORTED',
-} as const;
-
-type ProcessableToken<T> = {
-  token: PageElementToken;
-  status: typeof TOKEN_STATUS[keyof typeof TOKEN_STATUS];
-  rendered: T | null;
-};
 
 export type ProcessorOpts<RenderedElement> = {
   renderContainerOpen: (index: number, attrs: RenderableHTMLAttributes) => RenderedElement,
@@ -28,146 +15,147 @@ export type ProcessorOpts<RenderedElement> = {
   consumeRenderedElements: (renderedElements: RenderedElement[]) => void,
 };
 
+type Slot<RenderedElement> = {
+  token: PageElementToken;
+  index: number;
+  promise: Promise<void>;
+  ready: boolean;
+  rendered: RenderedElement | null;
+}
+
+export type ProcessResult = {
+  allRootsSettled: Promise<void>;
+};
+
 /**
  * The algorithm for processing Page.getElements().
  * Server-side, used for streaming SSR.
  * Client-side, used for SPA transitions.
  *
  * The basic flow is:
- * - walk through the tokens in order, and kick off scheduleRootRender on each Root right away
- * - start a cursor at the front of the token list. each time a Root promise resolves, process
- *   all elements from the cursor up to the last element that's ready (where 'process' might mean
- *   either writing HTML to the response stream, or mounting React elements in the DOM), and move
- *   the cursor to the last element processed.
+ * - Kick off all the Root render promises at once, creating a slot for each
+ *   that tracks the promise and the result.
+ * - Loop through each slot. If it is ready, process the result into a buffer.
+ *   If it's pending, flush the buffer and wait.
+ * - If/when we hit TheFold, immediately flush the buffer.
+ * - At the end, flush the remains of the buffer.
  *
- * This ensures that all elements are processed in order (a core Verso principle), while getting
- * them out the door as soon as possible.
+ * This ensures that all elements are processed in order (a core Verso
+ * principle), while getting them out the door as soon as possible.
  *
- * Adapted from the writeBody algorithm in react-server's renderMiddleware.js.
+ * (This is quite different from the event-driven algorithm in react-server's
+ * writeBody.js, but it produces the same behavior.)
  */
 export class PageElementProcessor<RenderedElement> {
-  private cursor: Cursor<RenderedElement>;
-  private walking: boolean;
   private buffer: RenderedElement[];
   private lastProcessedRootIndex: number | null;
   private processedTheFoldIndex: number | null;
 
   constructor(private opts: ProcessorOpts<RenderedElement>) {
-    this.cursor = new Cursor();
-    this.walking = false;
     this.buffer = [];
     this.lastProcessedRootIndex = null;
     this.processedTheFoldIndex = null;
   }
 
-  async process(elements: ReactElement[]): Promise<void> {
+  async process(elements: ReactElement[]): Promise<ProcessResult> {
     const tokens = tokenizeElements(elements);
 
-    const rootPromises: Promise<unknown>[] = [];
+    const slots = tokens.map((t, i) => this.createSlot(t, i));
 
-    tokens.forEach((token, i) => {
-      const processable: ProcessableToken<RenderedElement> = {
-        token,
-        status: TOKEN_STATUS.PENDING,
-        rendered: null,
-      };
-      switch (token.type) {
-        case TOKEN.CONTAINER_OPEN: {
-          processable.status = TOKEN_STATUS.RENDERED;
-          const { children: _children, ...attrs } = token.element.props;
-          processable.rendered = this.opts.renderContainerOpen(i, attrs);
-          break;
-        }
-        case TOKEN.CONTAINER_CLOSE:
-          processable.status = TOKEN_STATUS.RENDERED;
-          processable.rendered = this.opts.renderContainerClose(i);
-          break;
-        case TOKEN.THE_FOLD:
-          processable.status = TOKEN_STATUS.RENDERED;
-          // the fold is just a control element; nothing to render
-          break;
-        case TOKEN.ROOT: {
-          const { promise, attrs } = scheduleRootRender(token.element, i);
-          const renderPromise = promise.then(async (reactElement) => {
-            if (processable.status === TOKEN_STATUS.ABORTED) return;
-            processable.rendered = this.opts.renderRootElement(i, reactElement, attrs);
-            processable.status = TOKEN_STATUS.RENDERED;
-            await this.walk();
-          });
-          rootPromises.push(renderPromise);
-          break;
-        }
-        default:
-          exhaustive(token);
+    const aborted = getAbortPromise().catch(() => {});
+
+    for (const slot of slots) {
+      if (!slot.ready && !didAbort()) {
+        // we're blocked waiting for a root. send out what we have so far.
+        // (without this, we would only stream at the fold and at the end.)
+        await this.flushBuffer();
+        // wait for the root to resolve and render, but stop waiting on abort.
+        await Promise.race([slot.promise, aborted]);
       }
-      this.cursor.push(processable);
-    });
-
-    await this.walk();
-
-    await Promise.race([
-      Promise.all(rootPromises),
-      getAbortPromise().catch(() => {
-        // we mark all pending roots as failed, process what's left,
-        // and return control to the caller
-        this.cursor.abortPending();
-      }),
-    ]);
-
-    await this.walk();
+      if (slot.ready) {
+        await this.processRenderedSlot(slot);
+      }
+      // if the slot is not ready at this point, it must be that it was a root
+      // and that we aborted. in this case the caller shouldn't expect any
+      // more elements beyond what we have already processed.
+    }
+    // send out what's left.
+    await this.flushBuffer();
+    // allow the caller to wait on any still-pending roots even if the abort
+    // signal has tripped.
+    return {
+      allRootsSettled: Promise.allSettled(slots.map(s => s.promise)).then(() => {}),
+    };
   }
 
-  private async walk() {
-    if (this.walking) return;
-    try {
-      this.walking = true;
-      let blocked = false;
-      while (this.cursor.hasMore()) {
-        if (blocked) break;
-        const [processable, i] = this.cursor.peek()
-        switch (processable.status) {
-          case TOKEN_STATUS.PENDING:
-            // have to go in order. we're blocked until the next one is ready
-            blocked = true;
-            continue; // with the above, exits the loop
-          case TOKEN_STATUS.PROCESSED:
-            // this shouldn't happen. runtime invariant.
-            console.error("[verso] elements rendering out of order! (?)");
-            break;
-          case TOKEN_STATUS.ABORTED:
-            // nothing to do. just keep moving
-            break;
-          case TOKEN_STATUS.RENDERED: {
-            // got one!
-            if (processable.token.type === TOKEN.THE_FOLD) {
-              processable.status = TOKEN_STATUS.PROCESSED;
-              this.processedTheFoldIndex = i;
-              await this.flush(); // notify about the fold right away
-            } else {
-              const value = processable.rendered ?? null;
-              if (value !== null) {
-                this.buffer.push(value);
-                processable.status = TOKEN_STATUS.PROCESSED;
-                processable.rendered = null; // GC
-                if (processable.token.type === TOKEN.ROOT) {
-                  this.lastProcessedRootIndex = i;
-                }
-              }
-            }
-            break;
+  private createSlot(token: PageElementToken, index: number): Slot<RenderedElement> {
+    type BaseSlot = Pick<Slot<RenderedElement>, 'token' | 'index' | 'promise'>;
+    const baseSlot: BaseSlot = {
+      token,
+      index,
+      promise: Promise.resolve(),
+    };
+    switch (token.type) {
+      case TOKEN.ROOT: {
+        const { promise: whenPromise, attrs } = scheduleRootRender(token.element, index);
+        const slot: Slot<RenderedElement> = {
+          ...baseSlot,
+          ready: false,
+          rendered: null,
+        };
+        slot.promise = whenPromise.then((reactElement) => {
+          if (didAbort()) {
+            // if we're aborting, don't render anything else; leave 'ready' false
+            return;
           }
-          default:
-            exhaustive(processable.status);
-        }
-        this.cursor.step();
+          slot.rendered = this.opts.renderRootElement(index, reactElement, attrs);
+          slot.ready = true; // important to set this only after the render succeeds
+        });
+        slot.promise.catch(() => {});
+        // ^attach an error handler to each promise right away to prevent
+        // unhandled rejections that happen before we've attached the actual
+        // promise handlers.
+        return slot;
       }
-      await this.flush();
-    } finally {
-      this.walking = false;
+      case TOKEN.CONTAINER_OPEN: {
+        const { children: _children, ...attrs } = token.element.props;
+        return {
+          ...baseSlot,
+          ready: true,
+          rendered: this.opts.renderContainerOpen(index, attrs),
+        };
+      }
+      case TOKEN.CONTAINER_CLOSE:
+        return {
+          ...baseSlot,
+          ready: true,
+          rendered: this.opts.renderContainerClose(index),
+        };
+      case TOKEN.THE_FOLD:
+        return {
+          ...baseSlot,
+          ready: true,
+          rendered: null,
+        };
+      default:
+        exhaustive(token);
     }
   }
 
-  private async flush() {
+  private async processRenderedSlot(slot: Slot<RenderedElement>) {
+    if (slot.token.type === TOKEN.THE_FOLD) {
+      this.processedTheFoldIndex = slot.index;
+      await this.flushBuffer(); // notify about the fold right away
+      return;
+    }
+    this.buffer.push(slot.rendered!); // it'd be nice if ts could know that this must be truthy here
+    slot.rendered = null; // GC
+    if (slot.token.type === TOKEN.ROOT) {
+      this.lastProcessedRootIndex = slot.index;
+    }
+  }
+
+  private async flushBuffer() {
     if (this.buffer.length) {
       this.opts.consumeRenderedElements(this.buffer);
       this.buffer.splice(0, this.buffer.length);
@@ -183,39 +171,3 @@ export class PageElementProcessor<RenderedElement> {
   }
 
 }
-
-class Cursor<T> {
-  private index: number;
-  private array: Array<ProcessableToken<T>>;
-
-  constructor() {
-    this.index = 0;
-    this.array = [];
-  }
-
-  push(t: ProcessableToken<T>) {
-    this.array.push(t);
-  }
-
-  peek(): [ProcessableToken<T>, number] {
-    return [this.array[this.index]!, this.index];
-  }
-
-  hasMore() {
-    return this.index < this.array.length;
-  }
-
-  step() {
-    this.index++;
-  }
-
-  abortPending() {
-    for (let i = this.index; i < this.array.length; i++) {
-      const t = this.array[i]!;
-      if (t.status === TOKEN_STATUS.PENDING) {
-        t.status = TOKEN_STATUS.ABORTED;
-      }
-    }
-  }
-}
-

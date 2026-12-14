@@ -1,5 +1,6 @@
 import {createContext, isValidElement, StrictMode, useContext, type FC, type ReactElement, type ReactNode} from 'react';
 import {type RenderableHTMLAttributes} from './attrs';
+import {didAbort} from '../abort';
 
 const ROOT_COMPONENT = Symbol('verso.RootComponent');
 
@@ -71,7 +72,10 @@ export function scheduleRootRender(element: AnyRootElement, index: number): Sche
   const { when, ...attrs } = deriveRootProps(element.props);
   const whenPromise = (when ?? Promise.resolve())
     .catch((err) => {
-      console.error("[verso] rejection from Root 'when' promise; using null data", err);
+      if (!didAbort()) {
+        // we expect errors when the request is aborted. don't report them.
+        console.error("[verso] rejection from Root 'when' promise; using null data", err);
+      }
       return null;
     });
   return {

@@ -29,6 +29,7 @@ import {
   streamReader,
   type RunRouteOpts,
 } from "./helpers/serveResponseHarness";
+import {untilAborted} from "./util/promise";
 
 // nativeFetch captures globalThis.fetch at import, so a global stub has no effect
 vi.mock("../core/common/fetch/nativeFetch", () => ({nativeFetch: vi.fn()}));
@@ -50,9 +51,6 @@ function slowRoot(when: Promise<unknown>, marker: string): ReactElement {
   return <Root when={when}>{marker}</Root>;
 }
 
-function neverResolves(): Promise<unknown> {
-  return new Promise<unknown>(() => {});
-}
 
 // the fetchCache write marks the bootstrap point
 function bootstrapOffset(html: string): number {
@@ -389,10 +387,11 @@ describe("handlePage rendering", () => {
   });
 
   describe("Render abort", () => {
-    test("pending roots are marked ABORTED and skipped; the page still closes", async () => {
+    test("pending roots are skipped; the page still closes, and logs no error", async () => {
+      const errSpy = vi.spyOn(console, "error");
       const controller = new AbortController();
       const sr = streamReader(
-        await run(req(controller), routes, okPage([<div>FASTA</div>, slowRoot(neverResolves(), "SLOWB")])),
+        await run(req(controller), routes, okPage([<div>FASTA</div>, slowRoot(untilAborted(controller.signal), "SLOWB")])),
       );
       await sr.readUntil((t) => t.includes("FASTA"));
       controller.abort();
@@ -402,6 +401,8 @@ describe("handlePage rendering", () => {
       expect(body).toContain("FASTA");
       expect(body).not.toContain("SLOWB");
       expectPageEnd(body);
+      // the root's when-promise rejects because of the abort, which is expected
+      expect(errSpy).not.toHaveBeenCalled();
     });
 
     test("abort after bootstrap emits an abortHydration() call", async () => {
@@ -410,7 +411,7 @@ describe("handlePage rendering", () => {
         await run(
           req(controller),
           routes,
-          okPage([<div>PREFOLD</div>, <TheFold />, slowRoot(neverResolves(), "SLOW")]),
+          okPage([<div>PREFOLD</div>, <TheFold />, slowRoot(untilAborted(controller.signal), "SLOW")]),
         ),
       );
       await sr.readUntil((t) => findPipeValue(t, FETCH_CACHE_KEY) !== undefined);
@@ -419,10 +420,26 @@ describe("handlePage rendering", () => {
       expect(findPipeCalls(sr.text()).some((c) => c.fn === FN_ABORT_HYDRATION)).toBe(true);
     });
 
+    // the failsafe abort must end the page even if app code is stuck, for
+    // example in a promise deadlock that no abort signal can break
+    test("a root that never settles does not hold the page open after an abort", async () => {
+      const controller = new AbortController();
+      const stalled = new Promise<never>(() => {});
+      const sr = streamReader(
+        await run(req(controller), routes, okPage([<div>FASTA</div>, slowRoot(stalled, "STALLED")])),
+      );
+      await sr.readUntil((t) => t.includes("FASTA"));
+      controller.abort();
+      await sr.readAll();
+      expect(sr.isDone()).toBe(true);
+      expect(sr.text()).not.toContain("STALLED");
+      expectPageEnd(sr.text());
+    });
+
     test("abort before bootstrap emits no abortHydration() call", async () => {
       const controller = new AbortController();
       const sr = streamReader(
-        await run(req(controller), routes, okPage([slowRoot(neverResolves(), "SLOW")])),
+        await run(req(controller), routes, okPage([slowRoot(untilAborted(controller.signal), "SLOW")])),
       );
       await sr.readUntil((t) => t.includes("</head>"));
       controller.abort();
@@ -520,7 +537,7 @@ describe("handlePage rendering", () => {
           return {kind: "ok"};
         },
         // the pending root keeps the page open, so the abort comes while the fetch is pending
-        getElements: () => [<TheFold />, slowRoot(neverResolves(), "SLOW")],
+        getElements: () => [<TheFold />, slowRoot(untilAborted(controller.signal), "SLOW")],
       }));
       const sr = streamReader(await run(req(controller), routes, page));
       await sr.readUntil((t) => findPipeValue(t, FETCH_CACHE_KEY) !== undefined);

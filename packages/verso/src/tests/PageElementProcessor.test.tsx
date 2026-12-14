@@ -9,19 +9,18 @@ vi.mock('../core/common/tokenizeElements', async (importOriginal) => {
 });
 
 // mocked so that the tests do not need RLS
-vi.mock('../core/common/abort', () => ({
-  getAbortPromise: vi.fn(),
-}));
+vi.mock('../core/common/abort');
 
 import {TOKEN, tokenizeElements, type PageElementToken} from '../core/common/tokenizeElements';
 import {Root} from '../core/common/components/Root';
 import {RootContainer} from '../core/common/components/RootContainer';
 import {PageElementProcessor, type ProcessorOpts} from '../core/common/PageElementProcessor';
-import {getAbortPromise} from '../core/common/abort';
 import {tick} from './util/promise';
+import {mockAbortState} from './helpers/mockAbort';
 
 const tokenizeElementsMock = vi.mocked(tokenizeElements);
-const getAbortPromiseMock = vi.mocked(getAbortPromise);
+
+let abortController: AbortController;
 
 function rootToken(when: Promise<unknown>): PageElementToken {
   return {type: TOKEN.ROOT, element: <Root when={when}><div /></Root>};
@@ -38,7 +37,7 @@ function foldToken(): PageElementToken {
 
 beforeEach(() => {
   tokenizeElementsMock.mockReset();
-  getAbortPromiseMock.mockReturnValue(new Promise<never>(() => {}));
+  abortController = mockAbortState();
 });
 
 function makeProcessor(opts: Partial<ProcessorOpts<string | null>> = {}) {
@@ -272,13 +271,59 @@ describe('PageElementProcessor', () => {
     ]);
   });
 
+  test('a root whose render throws while the loop waits on an earlier root rejects process()', async () => {
+    const d0 = Promise.withResolvers<void>();
+    const d1 = Promise.withResolvers<void>();
+    tokenizeElementsMock.mockReturnValue([
+      rootToken(d0.promise),
+      rootToken(d1.promise),
+    ]);
+
+    const consumed: Array<string | null> = [];
+    const processor = makeProcessor({
+      renderRootElement: (i) => {
+        if (i === 1) throw new Error('render boom');
+        return `R${i}`;
+      },
+      consumeRenderedElements: (rendered) => {
+        consumed.push(...rendered);
+      },
+    });
+
+    const done = processor.process([]);
+    done.catch(() => {}); // checked below
+
+    d1.resolve(); // root 1's render throws now, while the loop waits on root 0
+    await tick();
+    d0.resolve();
+
+    await expect(done).rejects.toThrow('render boom');
+    expect(consumed).toEqual(['R0']);
+  });
+
+  test('after an abort, process() returns without a pending root; allRootsSettled waits for it', async () => {
+    const d0 = Promise.withResolvers<void>();
+    tokenizeElementsMock.mockReturnValue([rootToken(d0.promise)]);
+    const processor = makeProcessor();
+
+    const done = processor.process([]);
+    await tick();
+    abortController.abort();
+    const {allRootsSettled} = await done; // d0 is still pending
+
+    let settled = false;
+    void allRootsSettled.then(() => { settled = true; });
+    await tick();
+    expect(settled).toBe(false);
+
+    d0.resolve();
+    await allRootsSettled;
+  });
+
   test('abort: pending entries are skipped; rendered entries still flush', async () => {
     const d0 = Promise.withResolvers<void>();
     const d1 = Promise.withResolvers<void>();
     const d2 = Promise.withResolvers<void>();
-    const abortDfd = Promise.withResolvers<never>();
-
-    getAbortPromiseMock.mockReturnValue(abortDfd.promise);
     tokenizeElementsMock.mockReturnValue([
       rootToken(d0.promise),
       rootToken(d1.promise),
@@ -298,7 +343,10 @@ describe('PageElementProcessor', () => {
     await tick();
     expect(consumed).toEqual([]);
 
-    abortDfd.reject(new Error('aborted'));
+    abortController.abort();
+    // app code that honors the abort signal settles soon after it
+    d0.resolve();
+    d2.resolve();
     await done;
 
     expect(consumed).toEqual(['R1']);

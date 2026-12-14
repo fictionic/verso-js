@@ -1,6 +1,6 @@
 import type {ReactElement} from "react";
 import {PageElementProcessor} from "../../common/PageElementProcessor";
-import {getAbortSignal} from "../../common/abort";
+import {didAbort} from "../../common/abort";
 import {PAGE_ELEMENT_TOKEN_IDX_ATTR, PAGE_ROOT_ELEMENT_ATTR} from "../../common/constants";
 import {createRoot} from "react-dom/client";
 import {flushSync} from "react-dom";
@@ -63,7 +63,7 @@ export class BodyElementTransitioner {
         return { kind: 'root', index, reactElement, attrs };
       },
       consumeRenderedElements: (renderedElements) => {
-        if (getAbortSignal().aborted) return; // another navigation is about to run
+        if (didAbort()) return; // another navigation is about to run
         for (let renderedElement of renderedElements) {
           currentIndex = renderedElement.index;
           if (this.reusingDom) {
@@ -81,13 +81,20 @@ export class BodyElementTransitioner {
       },
     });
 
-    await processor.process(newElements);
+    const { allRootsSettled } = await processor.process(newElements);
+    // it's not safe to hot-swap a new RLS context until we're sure everything
+    // is done using it. a cross-request leak could be pretty bad. so we sit and
+    // wait for all the root `when` promises to settle, even if the request is
+    // aborted. data fetches should be gated on the abort signal anyway, so this
+    // shouldn't cause an issue.
+    // NOTE: if/when wide support for the AsyncContext API is added, we could
+    // rewrite the client impl of RLS and drop this.
+    await allRootsSettled;
 
-    // tear down any remaining roots from the previous page
-    // (unless superceded by another navigation; no reason to do additional work
-    // in that case)
-    if (getAbortSignal().aborted) return;
-    if (!this.didTeardownDom) {
+    // finally, tear down any remaining roots from the previous page.
+    // (that is, unless we have been superceded by another navigation; there's
+    // no reason to do additional work in that case.)
+    if (!this.didTeardownDom && !didAbort()) {
       this.tearDownBodyElementsFromIndex(currentIndex + 1);
     }
   }

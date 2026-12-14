@@ -17,6 +17,8 @@ import { ClientController, type NavigateOptions } from '../core/client/controlle
 import { VERSO_HISTORY_FRAME_KEY } from '../core/client/history';
 import { Resolver, type RouteResolution } from '../core/common/resolver';
 import type { StandardizedPage } from '../core/common/handler/Page';
+import { Root } from '../core/common/components/Root';
+import { getRLS } from '../core/common/RequestLocalStorage';
 import type { ClientSettings } from '../core/config';
 import {
   VersoPipe,
@@ -506,6 +508,45 @@ describe('ClientController', () => {
         expect([...document.head.querySelectorAll('noscript')]).toEqual([serverNoscript]);
         expect(document.head.querySelector('meta[name="robots"]')).toBeNull();
       });
+    });
+
+    test('an interrupted commit does not let its root when-promise use the RLS of the next navigation', async () => {
+      const { controller, resolveRoute } = makeNavController();
+      const RLS = getRLS<{ owner?: string }>();
+      const gateA = Promise.withResolvers<void>();
+      const gateB = Promise.withResolvers<void>();
+      let ownerSeenByB: string | undefined;
+      let committingA = false;
+      // app code in a root of A that runs after B started
+      const whenA = async () => {
+        await gateA.promise;
+        RLS().owner = 'A';
+      };
+      resolveRoute
+        .mockResolvedValueOnce(pageAt('a', {
+          getElements: () => {
+            committingA = true;
+            return [createElement(Root, { when: whenA(), children: createElement('div', {}, 'A') })];
+          },
+        }))
+        .mockImplementationOnce(async () => {
+          RLS().owner = 'B';
+          await gateB.promise;
+          ownerSeenByB = RLS().owner;
+          return pageAt('b');
+        });
+
+      const navA = controller.navigate('/a', 'PUSH');
+      await vi.waitFor(() => expect(committingA).toBe(true));
+      const navB = controller.navigate('/b', 'PUSH');
+      await tick(); // enough for B to start, if it does not wait for A
+      gateA.resolve();
+      await tick();
+      gateB.resolve();
+      await navB;
+      await navA;
+
+      expect(ownerSeenByB).toBe('B');
     });
 
     test('a navigation does not read the hydration fetch cache', async () => {

@@ -1,19 +1,18 @@
-import {describe, expect, beforeEach, afterEach, vi} from 'vitest';
+import {describe, test, expect, beforeEach, afterEach, vi} from 'vitest';
 import {useState, type ReactElement} from 'react';
 import {flushSync} from 'react-dom';
-import {testWithRLS} from '../userland/testing/rls';
-import {initAbort} from '../core/common/abort';
 import {ReactRootManager} from '../core/client/roots';
 import {BodyElementTransitioner} from '../core/client/transitioners/body';
 import {RootContainer} from '../core/common/components/RootContainer';
+import {Root} from '../core/common/components/Root';
+import {tick} from './util/promise';
 import {PAGE_ROOT_ELEMENT_ATTR, PAGE_ELEMENT_TOKEN_IDX_ATTR} from '../core/common/constants';
+import {mockAbortState} from './helpers/mockAbort';
 
-// must run inside the testWithRLS body, because RLS is only live there
-function armAbort(): AbortController {
-  const ac = new AbortController();
-  initAbort(ac.signal);
-  return ac;
-}
+// mocked so that the tests do not need RLS
+vi.mock('../core/common/abort');
+
+let abortController: AbortController;
 
 async function mount(manager: ReactRootManager, elements: ReactElement[]) {
   await new BodyElementTransitioner(manager, {reuseDom: false}).transitionElements(elements);
@@ -46,6 +45,7 @@ beforeEach(() => {
   (globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = false;
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
+  abortController = mockAbortState();
 });
 
 afterEach(() => {
@@ -54,15 +54,13 @@ afterEach(() => {
 
 describe('BodyElementTransitioner', () => {
   describe('fresh path (reuseDom: false)', () => {
-    testWithRLS('renders roots into the body in document order', async () => {
-      armAbort();
+    test('renders roots into the body in document order', async () => {
       const manager = new ReactRootManager();
       await mount(manager, [<div>A</div>, <div>B</div>]);
       expect(rootNodes().map((n) => n.textContent)).toEqual(['A', 'B']);
     });
 
-    testWithRLS("wraps a RootContainer's children in a div carrying its props", async () => {
-      armAbort();
+    test("wraps a RootContainer's children in a div carrying its props", async () => {
       const manager = new ReactRootManager();
       await mount(manager, [
         <RootContainer id="c" className="wrap">
@@ -74,8 +72,7 @@ describe('BodyElementTransitioner', () => {
       expect(container!.querySelector(`[${PAGE_ROOT_ELEMENT_ATTR}]`)?.textContent).toBe('INNER');
     });
 
-    testWithRLS('a fresh transition tears down the previous page and renders anew', async () => {
-      armAbort();
+    test('a fresh transition tears down the previous page and renders anew', async () => {
       const manager = new ReactRootManager();
       await mount(manager, [<div>OLD</div>]);
       const oldNode = rootNodes()[0]!;
@@ -89,8 +86,7 @@ describe('BodyElementTransitioner', () => {
       expect(roots[0]!.textContent).toBe('NEW');
     });
 
-    testWithRLS('a fresh transition to a page with no elements tears down the previous page', async () => {
-      armAbort();
+    test('a fresh transition to a page with no elements tears down the previous page', async () => {
       const manager = new ReactRootManager();
       await mount(manager, [<div>OLD</div>]);
       const oldNode = rootNodes()[0]!;
@@ -101,8 +97,7 @@ describe('BodyElementTransitioner', () => {
       expect(document.body.contains(oldNode)).toBe(false);
     });
 
-    testWithRLS('resets React component state', async () => {
-      armAbort();
+    test('resets React component state', async () => {
       const manager = new ReactRootManager();
       await mountClickedCounter(manager);
 
@@ -113,8 +108,7 @@ describe('BodyElementTransitioner', () => {
   });
 
   describe('reuse path (reuseDom: true), matching shape', () => {
-    testWithRLS('reuses the existing DOM node and reconciles new content in place', async () => {
-      armAbort();
+    test('reuses the existing DOM node and reconciles new content in place', async () => {
       const manager = new ReactRootManager();
       await mount(manager, [<div>A</div>]);
       const node = rootNodes()[0];
@@ -126,8 +120,7 @@ describe('BodyElementTransitioner', () => {
       expect(after!.textContent).toBe('B');
     });
 
-    testWithRLS('keeps React component state in a reused root', async () => {
-      armAbort();
+    test('keeps React component state in a reused root', async () => {
       const manager = new ReactRootManager();
       await mountClickedCounter(manager);
 
@@ -137,8 +130,7 @@ describe('BodyElementTransitioner', () => {
       expect(rootNodes()[0]!.textContent).toBe('B:1');
     });
 
-    testWithRLS('updates a reused container\'s attrs in place', async () => {
-      armAbort();
+    test('updates a reused container\'s attrs in place', async () => {
       const manager = new ReactRootManager();
       await mount(manager, [
         <RootContainer id="c" className="old">
@@ -163,8 +155,7 @@ describe('BodyElementTransitioner', () => {
   });
 
   describe('reuse path bail-out cascade', () => {
-    testWithRLS('new page has more elements: prefix reused, extra appended fresh', async () => {
-      armAbort();
+    test('new page has more elements: prefix reused, extra appended fresh', async () => {
       const manager = new ReactRootManager();
       await mount(manager, [<div>A</div>]);
       const node0 = rootNodes()[0];
@@ -179,8 +170,7 @@ describe('BodyElementTransitioner', () => {
       expect(roots[1]!.textContent).toBe('B2');
     });
 
-    testWithRLS('new page has fewer elements: trailing old nodes are cleared', async () => {
-      armAbort();
+    test('new page has fewer elements: trailing old nodes are cleared', async () => {
       const manager = new ReactRootManager();
       await mount(manager, [<div>A</div>, <div>B</div>]);
       const [node0, node1] = rootNodes();
@@ -194,8 +184,7 @@ describe('BodyElementTransitioner', () => {
       expect(document.body.contains(node1!)).toBe(false);
     });
 
-    testWithRLS('kind mismatch: tears down from the mismatch and re-renders fresh', async () => {
-      armAbort();
+    test('kind mismatch: tears down from the mismatch and re-renders fresh', async () => {
       const manager = new ReactRootManager();
       await mount(manager, [
         <RootContainer id="c">
@@ -214,12 +203,46 @@ describe('BodyElementTransitioner', () => {
   });
 
   describe('abort', () => {
-    testWithRLS('an already-aborted signal short-circuits: no DOM mutation', async () => {
-      const ac = armAbort();
+    test('an already-aborted signal short-circuits: no DOM mutation', async () => {
       const manager = new ReactRootManager();
-      ac.abort();
+      abortController.abort();
 
       await transition(manager, [<div>A</div>], false);
+
+      expect(rootNodes()).toHaveLength(0);
+    });
+
+    // the browser has no AsyncLocalStorage, so root work must settle before the
+    // next navigation replaces the RLS
+    test('after an abort, the transition waits for a pending root to settle', async () => {
+      const manager = new ReactRootManager();
+      const gate = Promise.withResolvers<void>();
+      let done = false;
+      const transitioning = transition(manager, [<Root when={gate.promise}><div>A</div></Root>], false)
+        .then(() => { done = true; });
+      await tick();
+
+      abortController.abort();
+      await tick();
+      expect(done).toBe(false);
+
+      gate.resolve();
+      await transitioning;
+      expect(done).toBe(true);
+    });
+
+    test('an abort while waiting on a root does not mount a later root that already rendered', async () => {
+      const manager = new ReactRootManager();
+      const gate = Promise.withResolvers<void>();
+      const transitioning = transition(manager, [
+        <Root when={gate.promise}><div>A</div></Root>,
+        <div>B</div>, // renders at once, but waits behind A
+      ], false);
+      await tick();
+
+      abortController.abort();
+      gate.resolve(); // app code that honors the signal settles
+      await transitioning;
 
       expect(rootNodes()).toHaveLength(0);
     });
