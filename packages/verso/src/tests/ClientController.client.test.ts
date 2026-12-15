@@ -70,16 +70,24 @@ const abortHydration = () => writer.callFn(FN_ABORT_HYDRATION, []);
 const lateArrival = (req: CacheableRequest, data: CacheEntryData) =>
   writer.callFn(FN_RECEIVE_LATE_DATA_ARRIVAL, [req, data]);
 
-function makeController(getElements: () => ReactElement[]) {
+function makeControllerWithResolver() {
   const resolver = new Resolver({}, () => null, []);
-  vi.spyOn(resolver, 'resolveRoute').mockResolvedValue({
-    kind: 'response',
-    routeName: 'home',
-    statusCode: 200,
-    handler: stubPage(getElements),
-  });
+  const resolveRoute = vi.spyOn(resolver, 'resolveRoute');
   const settings: ClientSettings = { reuseDom: false };
-  return new ClientController(resolver, null, settings);
+  return { controller: new ClientController(resolver, null, settings), resolveRoute };
+}
+
+const homePage = (getElements: () => ReactElement[]): RouteResolution => ({
+  kind: 'response',
+  routeName: 'home',
+  statusCode: 200,
+  handler: stubPage(getElements),
+});
+
+function makeController(getElements: () => ReactElement[]) {
+  const { controller, resolveRoute } = makeControllerWithResolver();
+  resolveRoute.mockResolvedValue(homePage(getElements));
+  return controller;
 }
 
 const frame = (options: NavigateOptions) => ({ [VERSO_HISTORY_FRAME_KEY]: { options } });
@@ -319,6 +327,26 @@ describe('ClientController', () => {
         expect(hydrateRoot).toHaveBeenCalledTimes(1);
         expect(root0.unmount).not.toHaveBeenCalled();
       });
+
+      test('a root that fails to hydrate is logged; later roots still hydrate and hydration completes', async () => {
+        setupPipe();
+        plantRoot(0);
+        const node1 = plantRoot(1);
+        const err = new Error('hydrate failed');
+        hydrateRoot.mockImplementationOnce(() => { throw err; });
+        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const controller = makeController(() => [createElement('div', {}, 'A'), createElement('div', {}, 'B')]);
+
+        const hydrating = controller.hydrate();
+        await tick();
+        hydrateUpTo(1);
+        signalRootsComplete();
+        await hydrating;
+
+        expect(errSpy).toHaveBeenCalledWith('[verso] error hydrating root 0', err);
+        expect(hydrateRoot).toHaveBeenCalledTimes(2);
+        expect(hydrateRoot.mock.calls[1]![0]).toBe(node1);
+      });
     });
 
     describe('URL mismatch', () => {
@@ -346,6 +374,61 @@ describe('ClientController', () => {
 
         expect(errSpy).toHaveBeenCalledWith('[verso] history frame was not verso-stamped! how did we get here? bailing out.');
         expect(navigate).not.toHaveBeenCalled();
+      });
+
+      test('a client redirect that the server did not do rejects', async () => {
+        setupPipe();
+        vi.spyOn(console, 'info').mockImplementation(() => {}); // redirect log
+        const { controller, resolveRoute } = makeControllerWithResolver();
+        resolveRoute
+          .mockResolvedValueOnce({ kind: 'response', routeName: 'redirect', statusCode: 302, redirectLocation: '/elsewhere' })
+          .mockResolvedValueOnce(homePage(() => []));
+
+        await expect(controller.hydrate()).rejects.toThrow('resolved URL did not match current URL');
+      });
+    });
+
+    describe('Missing pipe values', () => {
+      test('missing request data logs errors, and hydrates the current url with GET', async () => {
+        setupPipe({}, null);
+        plantRoot(0);
+        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { controller, resolveRoute } = makeControllerWithResolver();
+        resolveRoute.mockResolvedValue(homePage(() => [createElement('div', {}, 'A')]));
+
+        const hydrating = controller.hydrate();
+        await tick();
+        hydrateUpTo(0);
+        signalRootsComplete();
+        await hydrating;
+
+        expect(errSpy).toHaveBeenCalledWith('[verso] hydration error: missing http method! assuming GET');
+        expect(errSpy).toHaveBeenCalledWith('[verso] hydration error: missing request url! assuming window.location.href');
+        const req = resolveRoute.mock.calls[0]![0];
+        expect(req.method).toBe('GET');
+        expect(req.url).toBe(window.location.href);
+        expect(hydrateRoot).toHaveBeenCalledTimes(1);
+      });
+
+      test('a missing fetch cache logs an error, and fetch() calls go to the network', async () => {
+        setupPipe(null);
+        plantRoot(0);
+        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        nativeFetch.mockResolvedValue(new Response('network'));
+        let fetchPromise!: Promise<Response>;
+        const controller = makeController(() => {
+          fetchPromise = Fetch.fetch('/api/data');
+          return [createElement('div', {}, 'A')];
+        });
+
+        const hydrating = controller.hydrate();
+        await tick();
+        hydrateUpTo(0);
+        signalRootsComplete();
+        await hydrating;
+
+        expect(errSpy).toHaveBeenCalledWith('[verso] hydration error: missing fetch cache! fetch() calls will be re-executed');
+        expect(await (await fetchPromise).text()).toBe('network');
       });
     });
   });
