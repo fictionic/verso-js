@@ -71,12 +71,6 @@ export class ClientController {
   async hydrate() {
     // set up the listener right away, in case we need to interrupt hydration
     this.historyManager.installListener();
-    // mark the history frame as ours. we re-stamp on navigate, but we need this
-    // upfront in case there's a userland pushstate before a verso navigation.
-    // note that it's safe to reuse the dom here because the only way to pop
-    // to this state is by doing a non-verso pushstate, then a popstate,
-    // which means we're on the same page as before.
-    this.historyManager.stampFrame({ reuseDom: true });
 
     // get the transitioners up to speed on the server render
     this.styleTransitioner.readServerStyles();
@@ -103,10 +97,20 @@ export class ClientController {
         console.error('[verso] history frame was not verso-stamped! how did we get here? bailing out.');
         return;
       }
-      // the user navigated their browser to a different verso page before this request bootstrapped.
-      // let's follow them.
+      // the user navigated their browser to a different verso page before this
+      // request bootstrapped. let's follow them.
       return await this.navigate(currentUrl, 'POP', options);
     }
+
+    // mark the history frame as ours. we re-stamp on navigate, but we need this
+    // upfront in case there's a userland pushstate before a verso navigation.
+    // note that it's safe to reuse the dom here because the only way to pop to
+    // this state is by doing a non-verso pushstate, then a popstate, which
+    // means we're on the same page as before.
+    // NOTE: we wait to do this after the URL mismatch checks because in the
+    // case of a mismatch there is an existing verso frame that we shouldn't
+    // clobber.
+    this.historyManager.stampFrame({ reuseDom: true });
 
     const rootDomNodeDfds: Array<PromiseWithResolvers<Element>> = [];
     const rootHydrationDfds: Array<PromiseWithResolvers<void>> = [];

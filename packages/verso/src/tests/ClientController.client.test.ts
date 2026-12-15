@@ -29,6 +29,7 @@ import {
   FN_RECEIVE_LATE_DATA_ARRIVAL,
   FN_ABORT_HYDRATION,
   FN_SIGNAL_END_OF_DATA,
+  type VersoPipeSchema,
 } from '../core/common/VersoPipe';
 import { Fetch } from '../core/common/fetch/Fetch';
 import type { CacheableRequest, CacheEntryData, DehydratedCache } from '../core/common/fetch/cache';
@@ -47,14 +48,19 @@ function execPipeScript(html: string) {
 }
 const writer = VersoPipe.writer(execPipeScript);
 
-function setupPipe(fetchCache: DehydratedCache = {}) {
+type RequestData = VersoPipeSchema['data'][typeof REQUEST_DATA_KEY];
+
+const requestDataFor = (url: string): RequestData => ({ method: 'GET', url, body: null });
+
+// pass null to leave a value out of the pipe
+function setupPipe(
+  fetchCache: DehydratedCache | null = {},
+  // the url must match window.location for hydration to proceed
+  requestData: RequestData | null = requestDataFor(window.location.href),
+) {
   writer.init();
-  writer.writeValue(REQUEST_DATA_KEY, {
-    method: 'GET',
-    url: window.location.href, // must match window.location for hydration to proceed
-    body: null,
-  });
-  writer.writeValue(FETCH_CACHE_KEY, fetchCache);
+  if (requestData) writer.writeValue(REQUEST_DATA_KEY, requestData);
+  if (fetchCache) writer.writeValue(FETCH_CACHE_KEY, fetchCache);
 }
 
 const hydrateUpTo = (n: number) => writer.callFn(FN_HYDRATE_ROOTS_UP_TO, [n]);
@@ -75,6 +81,8 @@ function makeController(getElements: () => ReactElement[]) {
   const settings: ClientSettings = { reuseDom: false };
   return new ClientController(resolver, null, settings);
 }
+
+const frame = (options: NavigateOptions) => ({ [VERSO_HISTORY_FRAME_KEY]: { options } });
 
 function plantRoot(i: number): HTMLElement {
   const el = document.createElement('div');
@@ -312,6 +320,34 @@ describe('ClientController', () => {
         expect(root0.unmount).not.toHaveBeenCalled();
       });
     });
+
+    describe('URL mismatch', () => {
+      const otherUrl = () => new URL('/c', window.location.href).href;
+
+      test('when the browser moved to another frame before bootstrap, navigates there with the options of that frame', async () => {
+        history.replaceState(frame({ reuseDom: false }), '', '/b');
+        setupPipe({}, requestDataFor(otherUrl()));
+        const controller = makeController(() => []);
+        const navigate = vi.spyOn(controller, 'navigate').mockResolvedValue();
+
+        await controller.hydrate();
+
+        expect(navigate).toHaveBeenCalledWith(window.location.href, 'POP', { reuseDom: false });
+      });
+
+      test('when the browser moved to a frame without verso options, logs an error and does not navigate', async () => {
+        history.replaceState(null, '', '/b');
+        setupPipe({}, requestDataFor(otherUrl()));
+        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const controller = makeController(() => []);
+        const navigate = vi.spyOn(controller, 'navigate').mockResolvedValue();
+
+        await controller.hydrate();
+
+        expect(errSpy).toHaveBeenCalledWith('[verso] history frame was not verso-stamped! how did we get here? bailing out.');
+        expect(navigate).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe('navigate', () => {
@@ -337,8 +373,6 @@ describe('ClientController', () => {
     function redirectTo(redirectLocation: string): RouteResolution {
       return { kind: 'response', routeName: 'redirect', statusCode: 302, redirectLocation };
     }
-
-    const frame = (options: NavigateOptions) => ({ [VERSO_HISTORY_FRAME_KEY]: { options } });
 
     // jsdom fires popstate for history.back() in a later task
     async function goBack() {
