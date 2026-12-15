@@ -193,7 +193,9 @@ export class ClientController {
           }
           const node = document.querySelector(`[${PAGE_ROOT_ELEMENT_ATTR}][${PAGE_ELEMENT_TOKEN_IDX_ATTR}="${i}"]`);
           if (!node) {
-            console.warn(`[verso] error hydrating root ${i}: DOM node not found`);
+            console.error(`[verso] error hydrating root ${i}: DOM node not found; skipping`);
+            dfd.reject();
+            rootHydrationDfds[i]!.reject();
             continue;
           }
           dfd.resolve(node);

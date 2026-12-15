@@ -347,6 +347,27 @@ describe('ClientController', () => {
         expect(hydrateRoot).toHaveBeenCalledTimes(2);
         expect(hydrateRoot.mock.calls[1]![0]).toBe(node1);
       });
+
+      // e.g. a browser extension or an html optimizer removed it
+      test('a root with no DOM node is logged; later roots still hydrate and hydration completes', async () => {
+        setupPipe();
+        const node1 = plantRoot(1); // no node for root 0
+        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const controller = makeController(() => [createElement('div', {}, 'A'), createElement('div', {}, 'B')]);
+
+        let settled = false;
+        const hydrating = controller.hydrate().then(() => { settled = true; });
+        await tick();
+        hydrateUpTo(1);
+        signalRootsComplete();
+        await tick();
+
+        expect(settled).toBe(true);
+        expect(errSpy).toHaveBeenCalledWith('[verso] error hydrating root 0: DOM node not found; skipping');
+        expect(hydrateRoot).toHaveBeenCalledTimes(1);
+        expect(hydrateRoot.mock.calls[0]![0]).toBe(node1);
+        await hydrating;
+      });
     });
 
     describe('URL mismatch', () => {
