@@ -1,6 +1,7 @@
 import {describe, test, expect, beforeEach, afterEach, vi} from 'vitest';
 import {useState, type ReactElement} from 'react';
 import {flushSync} from 'react-dom';
+import {createRoot} from 'react-dom/client';
 import {ReactRootManager} from '../core/client/roots';
 import {BodyElementTransitioner} from '../core/client/transitioners/body';
 import {RootContainer} from '../core/common/components/RootContainer';
@@ -28,6 +29,16 @@ const rootNodes = (): HTMLElement[] =>
 function Counter({label}: {label: string}) {
   const [count, setCount] = useState(0);
   return <button onClick={() => setCount((c) => c + 1)}>{label}:{count}</button>;
+}
+
+// a root DOM node with no React root, as a skipped hydration leaves it
+function plantLostRoot(index: number, text: string): HTMLElement {
+  const node = document.createElement('div');
+  node.setAttribute(PAGE_ELEMENT_TOKEN_IDX_ATTR, String(index));
+  node.setAttribute(PAGE_ROOT_ELEMENT_ATTR, '');
+  node.textContent = text;
+  document.body.appendChild(node);
+  return node;
 }
 
 // mounts a Counter and clicks it once, so its state is 1
@@ -152,6 +163,21 @@ describe('BodyElementTransitioner', () => {
       expect(document.body.querySelector('#c')).toBe(container);
       expect(container.className).toBe('new');
     });
+
+    test("replaces a reused root's attrs with the new attrs", async () => {
+      const manager = new ReactRootManager();
+      await mount(manager, [<Root id="x" className="old"><div>A</div></Root>]);
+      const node = rootNodes()[0]!;
+
+      await transition(manager, [<Root className="new"><div>B</div></Root>], true);
+
+      expect(rootNodes()[0]).toBe(node);
+      expect(node.className).toBe('new');
+      expect(node.hasAttribute('id')).toBe(false);
+      expect(node.getAttribute(PAGE_ELEMENT_TOKEN_IDX_ATTR)).toBe('0');
+      expect(node.hasAttribute(PAGE_ROOT_ELEMENT_ATTR)).toBe(true);
+      expect(node.textContent).toBe('B');
+    });
   });
 
   describe('reuse path bail-out cascade', () => {
@@ -199,6 +225,102 @@ describe('BodyElementTransitioner', () => {
       const roots = rootNodes();
       expect(roots).toHaveLength(1);
       expect(roots[0]!.textContent).toBe('ROOT');
+    });
+
+    test('a lost React root: tears down from that root and re-renders fresh', async () => {
+      const manager = new ReactRootManager();
+      const lostNode = plantLostRoot(0, 'A');
+      // root 1 has a React root, so the teardown must unmount it
+      const nodeB = document.createElement('div');
+      nodeB.setAttribute(PAGE_ELEMENT_TOKEN_IDX_ATTR, '1');
+      nodeB.setAttribute(PAGE_ROOT_ELEMENT_ATTR, '');
+      document.body.appendChild(nodeB);
+      const rootB = createRoot(nodeB);
+      manager.registerReactRoot(rootB, 1);
+      flushSync(() => rootB.render(<div>B</div>));
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await transition(manager, [<div>A2</div>, <div>B2</div>], true);
+
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('could not find existing ReactRoot for element 0'));
+      expect(document.body.contains(lostNode)).toBe(false);
+      expect(document.body.contains(nodeB)).toBe(false);
+      expect(rootNodes().map((n) => n.textContent)).toEqual(['A2', 'B2']);
+      // registerReactRoot logs if the old root 1 was not unmounted
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    test('a lost React root after a reused root: keeps the prefix', async () => {
+      const manager = new ReactRootManager();
+      await mount(manager, [<div>A</div>]);
+      const node0 = rootNodes()[0]!;
+      const lostNode = plantLostRoot(1, 'B');
+
+      await transition(manager, [<div>A2</div>, <div>B2</div>], true);
+
+      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('could not find existing ReactRoot for element 1'));
+      const roots = rootNodes();
+      expect(roots).toHaveLength(2);
+      expect(roots[0]).toBe(node0);
+      expect(roots[0]!.textContent).toBe('A2');
+      expect(roots[1]).not.toBe(lostNode);
+      expect(document.body.contains(lostNode)).toBe(false);
+      expect(roots[1]!.textContent).toBe('B2');
+    });
+
+    test('a container that closes early: removes the extra child and goes on outside the container', async () => {
+      const manager = new ReactRootManager();
+      await mount(manager, [
+        <RootContainer id="c">
+          <div>A</div>
+          <div>B</div>
+        </RootContainer>,
+      ]);
+      const container = document.body.querySelector('#c') as HTMLElement;
+      const [nodeA, nodeB] = rootNodes();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await transition(manager, [
+        <RootContainer id="c">
+          <div>A2</div>
+        </RootContainer>,
+        <div>D</div>,
+      ], true);
+
+      expect(document.body.querySelector('#c')).toBe(container);
+      expect(rootNodes()[0]).toBe(nodeA);
+      expect(nodeA!.textContent).toBe('A2');
+      expect(document.body.contains(nodeB!)).toBe(false);
+      expect(Array.from(container.children)).toEqual([nodeA]);
+      const [, nodeD] = Array.from(document.body.children);
+      expect(document.body.children).toHaveLength(2);
+      expect(nodeD!.textContent).toBe('D');
+    });
+
+    test('a container with more children: appends the new child into the container', async () => {
+      const manager = new ReactRootManager();
+      await mount(manager, [
+        <RootContainer id="c">
+          <div>A</div>
+        </RootContainer>,
+        <div>X</div>,
+      ]);
+      const container = document.body.querySelector('#c') as HTMLElement;
+      const [nodeA, nodeX] = rootNodes();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await transition(manager, [
+        <RootContainer id="c">
+          <div>A2</div>
+          <div>B2</div>
+        </RootContainer>,
+      ], true);
+
+      expect(document.body.querySelector('#c')).toBe(container);
+      expect(document.body.contains(nodeX!)).toBe(false);
+      expect(Array.from(document.body.children)).toEqual([container]);
+      expect(Array.from(container.children).map((n) => n.textContent)).toEqual(['A2', 'B2']);
+      expect(container.children[0]).toBe(nodeA);
     });
   });
 
