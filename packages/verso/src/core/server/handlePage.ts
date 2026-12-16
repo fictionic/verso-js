@@ -7,7 +7,7 @@ import {
   FN_RECEIVE_LATE_DATA_ARRIVAL,
   FN_RECEIVE_LATE_DATA_EVICTION,
   FN_SIGNAL_END_OF_DATA,
-  FN_SIGNAL_ROOTS_COMPLETE,
+  FN_SIGNAL_END_OF_ELEMENTS,
   REQUEST_DATA_KEY,
   VersoPipe,
 } from "../common/VersoPipe";
@@ -102,7 +102,7 @@ export function handlePage(page: StandardizedPage): HandlerResponse {
 
     await processor.process(page.getElements());
 
-    signalRootsComplete();
+    signalEndOfElements();
 
     if (!haveBootstrapped && !didAbort()) {
       // if TheFold wasn't declared, then it's after the last root
@@ -168,8 +168,8 @@ export function handlePage(page: StandardizedPage): HandlerResponse {
     );
   }
 
-  function signalRootsComplete() {
-    writeablePipe.callFn(FN_SIGNAL_ROOTS_COMPLETE, []);
+  function signalEndOfElements() {
+    writeablePipe.callFn(FN_SIGNAL_END_OF_ELEMENTS, []);
   }
 
   function receiveLateArrival(request: CacheableRequest, data: CacheEntryData) {

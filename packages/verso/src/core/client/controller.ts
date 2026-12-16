@@ -15,7 +15,7 @@ import {
   FN_RECEIVE_LATE_DATA_ARRIVAL,
   FN_RECEIVE_LATE_DATA_EVICTION,
   FN_SIGNAL_END_OF_DATA,
-  FN_SIGNAL_ROOTS_COMPLETE,
+  FN_SIGNAL_END_OF_ELEMENTS,
   REQUEST_DATA_KEY,
   VersoPipe,
 } from "../common/VersoPipe";
@@ -32,6 +32,8 @@ import {stripUrlHash} from "./url";
 import type {ClientSettings} from "../config";
 import {unmarshallBody} from "../common/util/body";
 import type {ClientManifest} from "@verso-js/contract";
+import {didAbort} from "../common/abort";
+import {exhaustive} from "../../util/invariant";
 
 let self: ClientController | null = null;
 export function getClientController(): ClientController {
@@ -112,14 +114,33 @@ export class ClientController {
     // clobber.
     this.historyManager.stampFrame({ reuseDom: true });
 
-    const rootDomNodeDfds: Array<PromiseWithResolvers<Element>> = [];
-    const rootHydrationDfds: Array<PromiseWithResolvers<void>> = [];
+    // the hydration of each root is gated on two things: (1) the root's dom
+    // node having been streamed down, and (2) the root's render having finished
+    // clientside (which depends on the `when` promise having resolved). we
+    // already have promises for each root's render (via scheduleRootRender),
+    // but we need manually-controlled promises for the dom nodes. resolved in
+    // response to signals sent from the server.
+    type RootNodeResult = {
+      kind: 'found';
+      node: Element;
+    } | {
+      // the server told us that the node is there, but we can't find it in the
+      // DOM. maybe an early script mucked with it, or maybe there was some
+      // broken dangerouslySetInnerHTML going on, or something.
+      kind: 'not-found';
+    } | {
+      // the node might be there, but we don't care, because we're starting a
+      // new request.
+      kind: 'aborted';
+    };
+    const rootDomNodeDfds: Array<PromiseWithResolvers<RootNodeResult>> = [];
 
     function abortHydration(startFromRootIndex: number = 0) {
       for (let i = startFromRootIndex; i < rootDomNodeDfds.length; i++) {
-        // note that these are sparse arrays
-        rootDomNodeDfds[i]?.reject();
-        rootHydrationDfds[i]?.resolve();
+        // the server will continue to stream html, but we can stop waiting on
+        // it; we won't be hydration any more roots.
+        rootDomNodeDfds[i]?.resolve({ kind: 'aborted' });
+        // (note that this is a sparse array.)
       }
     }
 
@@ -148,40 +169,47 @@ export class ClientController {
 
       const tokens = tokenizeElements(page.getElements());
 
+      // page hydration isn't complete until all roots have hydrated. this
+      // exists only so we can wait on it at the end.
+      const rootHydrationPromises: Array<Promise<void>> = [];
+
       tokens.forEach((token, i) => {
         if (token.type === TOKEN.ROOT) {
-          const hydrationDfd = Promise.withResolvers<void>();
-          rootHydrationDfds[i] = hydrationDfd;
           rootDomNodeDfds[i] = Promise.withResolvers();
-          // start rendering below-the-fold roots before their dom nodes have streamed in
+          // we can start rendering below-the-fold roots before their dom nodes
+          // have streamed in, but we have to wait to hydrate them.
           const { promise: renderPromise, attrs: _attrs } = scheduleRootRender(token.element, i);
-          rootDomNodeDfds[i].promise.then(async (node) => {
-            try {
-              const reactElement = await renderPromise;
-              const reactRoot = flushSync(() => hydrateRoot(node, reactElement));
-              this.reactRootManager.registerReactRoot(reactRoot, i);
-              hydrationDfd.resolve();
-            } catch (e) {
-              console.error(`[verso] error hydrating root ${i}`, e);
-              hydrationDfd.reject();
+          const hydrationPromise = rootDomNodeDfds[i].promise.then(async (result) => {
+            // the render promise might hook into RLS. we have to wait for it
+            // even if we never end up using it, to avoid a cross-request leak.
+            const reactElement = await renderPromise;
+            switch (result.kind) {
+              case 'aborted':
+                return;
+              case 'not-found':
+                console.error(`[verso] error hydrating root ${i}: DOM node not found; skipping`);
+                return;
+              case 'found':
+                try {
+                  if (didAbort()) {
+                    // the node might have been found before the abort signal
+                    // was tripped.
+                    return;
+                  }
+                  const { node } = result;
+                  const reactRoot = flushSync(() => hydrateRoot(node, reactElement));
+                  this.reactRootManager.registerReactRoot(reactRoot, i);
+                } catch (e) {
+                  console.error(`[verso] error hydrating root ${i}`, e);
+                }
+                break;
+              default:
+                exhaustive(result);
             }
-          }, (_e) => {} /* swallow rejections from abort to prevent unhandled rejection */);
+          });
+          rootHydrationPromises.push(hydrationPromise);
         }
       });
-
-      const allRootsSettled = Promise.allSettled(
-        Object.values(rootHydrationDfds)
-          .map(dfd => dfd.promise)
-      );
-
-      // this is tracked separately from allRootsHydrated because
-      // root hydration dfds will reject early if page hydration is
-      // interrupted by a new navigation.
-      // we need to wait for all the root DOM nodes to stream in
-      // before proceeding with a client transition, otherwise
-      // things get real messy.
-      // TODO: or maybe it wouldn't be too hard to support?
-      const receivedAllRootDomNodesDfd = Promise.withResolvers<void>();
 
       let nextRootIndex = 0;
       function hydrateRootsUpTo(index: number) {
@@ -193,34 +221,34 @@ export class ClientController {
           }
           const node = document.querySelector(`[${PAGE_ROOT_ELEMENT_ATTR}][${PAGE_ELEMENT_TOKEN_IDX_ATTR}="${i}"]`);
           if (!node) {
-            console.error(`[verso] error hydrating root ${i}: DOM node not found; skipping`);
-            dfd.reject();
-            rootHydrationDfds[i]!.reject();
+            dfd.resolve({ kind: 'not-found' });
             continue;
           }
-          dfd.resolve(node);
+          dfd.resolve({ kind: 'found', node });
         }
         nextRootIndex = index + 1;
       };
 
-      // sent when all the body html, including all root html and late arrival
-      // data, has streamed down.
-      const receivedAllDataDfd = Promise.withResolvers<void>();
+      // we need to wait for all elements' DOM nodes to stream in before
+      // proceeding with a client transition, otherwise things get real messy.
+      // (though note that if the *server* request is aborted, some elements
+      // might not be sent.)
+      // TODO: or maybe it wouldn't be too hard to support transitioning out of
+      // a partially-rendered page?
+      const receivedEndOfElementsDfd = Promise.withResolvers<void>();
 
       readablePipe.onCallFn(FN_HYDRATE_ROOTS_UP_TO, hydrateRootsUpTo);
-      readablePipe.onCallFn(FN_SIGNAL_ROOTS_COMPLETE, receivedAllRootDomNodesDfd.resolve);
+      readablePipe.onCallFn(FN_SIGNAL_END_OF_ELEMENTS, receivedEndOfElementsDfd.resolve);
       readablePipe.onCallFn(FN_RECEIVE_LATE_DATA_ARRIVAL, Fetch.getClientCache()!.receiveLateArrivalData);
       readablePipe.onCallFn(FN_RECEIVE_LATE_DATA_EVICTION, Fetch.getClientCache()!.receiveLateArrivalEviction);
       readablePipe.onCallFn(FN_ABORT_HYDRATION, () => abortHydration(nextRootIndex));
-      readablePipe.onCallFn(FN_SIGNAL_END_OF_DATA, () => receivedAllDataDfd.resolve());
-
-      void receivedAllDataDfd.promise.then(() => {
+      readablePipe.onCallFn(FN_SIGNAL_END_OF_DATA, () => {
         readablePipe.destroy(); // TODO: also remove script tags from dom?
       });
 
       await Promise.all([
-        allRootsSettled,
-        receivedAllRootDomNodesDfd.promise,
+        ...rootHydrationPromises,
+        receivedEndOfElementsDfd.promise,
       ]);
     };
 

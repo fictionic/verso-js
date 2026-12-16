@@ -25,7 +25,7 @@ import {
   REQUEST_DATA_KEY,
   FETCH_CACHE_KEY,
   FN_HYDRATE_ROOTS_UP_TO,
-  FN_SIGNAL_ROOTS_COMPLETE,
+  FN_SIGNAL_END_OF_ELEMENTS,
   FN_RECEIVE_LATE_DATA_ARRIVAL,
   FN_ABORT_HYDRATION,
   FN_SIGNAL_END_OF_DATA,
@@ -64,7 +64,7 @@ function setupPipe(
 }
 
 const hydrateUpTo = (n: number) => writer.callFn(FN_HYDRATE_ROOTS_UP_TO, [n]);
-const signalRootsComplete = () => writer.callFn(FN_SIGNAL_ROOTS_COMPLETE, []);
+const signalEndOfElements = () => writer.callFn(FN_SIGNAL_END_OF_ELEMENTS, []);
 const signalEndOfData = () => writer.callFn(FN_SIGNAL_END_OF_DATA, []);
 const abortHydration = () => writer.callFn(FN_ABORT_HYDRATION, []);
 const lateArrival = (req: CacheableRequest, data: CacheEntryData) =>
@@ -137,7 +137,7 @@ describe('ClientController', () => {
         await tick();
 
         hydrateUpTo(1);
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
 
         expect(hydrateRoot).toHaveBeenCalledTimes(2);
@@ -162,7 +162,7 @@ describe('ClientController', () => {
         await tick();
         expect(hydrateRoot).toHaveBeenCalledTimes(2);
 
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
       });
 
@@ -181,7 +181,7 @@ describe('ClientController', () => {
         await tick();
         expect(idled).toBe(false);
 
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
         await tick();
         expect(idled).toBe(true);
@@ -200,7 +200,7 @@ describe('ClientController', () => {
         const hydrating = controller.hydrate();
         await tick();
         hydrateUpTo(0);
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
 
         expect(clientInitSpy).toHaveBeenCalledWith(fetchCache);
@@ -224,7 +224,7 @@ describe('ClientController', () => {
         const hydrating = controller.hydrate();
         await tick();
         hydrateUpTo(0);
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
 
         const res = await fetchPromise;
@@ -275,7 +275,7 @@ describe('ClientController', () => {
         const hydrating = controller.hydrate();
         await tick();
         hydrateUpTo(0);
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
 
         lateArrival(
@@ -295,7 +295,7 @@ describe('ClientController', () => {
         const hydrating = controller.hydrate();
         await tick();
         hydrateUpTo(0);
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
         expect('__versoPipe' in window).toBe(true);
 
@@ -321,7 +321,7 @@ describe('ClientController', () => {
         const root0 = hydrateRoot.mock.results[0]!.value as { unmount: ReturnType<typeof vi.fn> };
 
         abortHydration();
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
 
         expect(hydrateRoot).toHaveBeenCalledTimes(1);
@@ -340,7 +340,7 @@ describe('ClientController', () => {
         const hydrating = controller.hydrate();
         await tick();
         hydrateUpTo(1);
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
 
         expect(errSpy).toHaveBeenCalledWith('[verso] error hydrating root 0', err);
@@ -359,7 +359,7 @@ describe('ClientController', () => {
         const hydrating = controller.hydrate().then(() => { settled = true; });
         await tick();
         hydrateUpTo(1);
-        signalRootsComplete();
+        signalEndOfElements();
         await tick();
 
         expect(settled).toBe(true);
@@ -420,7 +420,7 @@ describe('ClientController', () => {
         const hydrating = controller.hydrate();
         await tick();
         hydrateUpTo(0);
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
 
         expect(errSpy).toHaveBeenCalledWith('[verso] hydration error: missing http method! assuming GET');
@@ -445,7 +445,7 @@ describe('ClientController', () => {
         const hydrating = controller.hydrate();
         await tick();
         hydrateUpTo(0);
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
 
         expect(errSpy).toHaveBeenCalledWith('[verso] hydration error: missing fetch cache! fetch() calls will be re-executed');
@@ -687,6 +687,57 @@ describe('ClientController', () => {
       expect(ownerSeenByB).toBe('B');
     });
 
+    test.each([
+      ['before', true],
+      ['after', false],
+    ])('an interrupted hydration does not let its root when-promise use the RLS of the next navigation (the node arrives %s the abort)', async (_, nodeBeforeAbort) => {
+      const { controller, resolveRoute } = makeNavController();
+      setupPipe();
+      plantRoot(0);
+      const RLS = getRLS<{ owner?: string }>();
+      const gateA = Promise.withResolvers<void>();
+      const gateB = Promise.withResolvers<void>();
+      let ownerSeenByB: string | undefined;
+      let committingA = false;
+      // app code in a root of the hydrated page that runs after B started
+      const whenA = async () => {
+        await gateA.promise;
+        RLS().owner = 'A';
+      };
+      resolveRoute
+        .mockResolvedValueOnce(pageAt('a', {
+          getElements: () => {
+            committingA = true;
+            return [createElement(Root, { when: whenA(), children: createElement('div', {}, 'A') })];
+          },
+        }))
+        .mockImplementationOnce(async () => {
+          RLS().owner = 'B';
+          await gateB.promise;
+          ownerSeenByB = RLS().owner;
+          return pageAt('b');
+        });
+
+      const hydrating = controller.hydrate();
+      await vi.waitFor(() => expect(committingA).toBe(true));
+      // the render waits for whenA in both cases
+      if (nodeBeforeAbort) hydrateUpTo(0);
+      const navB = controller.navigate('/b', 'PUSH');
+      await tick();
+      // the server keeps streaming after the abort
+      if (!nodeBeforeAbort) hydrateUpTo(0);
+      signalEndOfElements();
+      await tick(); // enough for B to start, if it does not wait for A
+      gateA.resolve();
+      await tick();
+      gateB.resolve();
+      await navB;
+      await hydrating;
+
+      expect(ownerSeenByB).toBe('B');
+      expect(hydrateRoot).not.toHaveBeenCalled();
+    });
+
     test('a navigation does not read the hydration fetch cache', async () => {
       const { controller, resolveRoute } = makeNavController();
       Fetch.clientInit({ '/api/data': [cachedEntry('cached')] });
@@ -725,7 +776,7 @@ describe('ClientController', () => {
         resolveRoute.mockResolvedValueOnce(pageAt('a'));
         const hydrating = controller.hydrate();
         await tick();
-        signalRootsComplete();
+        signalEndOfElements();
         await hydrating;
         return controller;
       }

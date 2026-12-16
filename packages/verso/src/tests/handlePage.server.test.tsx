@@ -14,7 +14,7 @@ import {
   FN_RECEIVE_LATE_DATA_ARRIVAL,
   FN_RECEIVE_LATE_DATA_EVICTION,
   FN_SIGNAL_END_OF_DATA,
-  FN_SIGNAL_ROOTS_COMPLETE,
+  FN_SIGNAL_END_OF_ELEMENTS,
 } from "../core/common/VersoPipe";
 import type {RoutesMap} from "../core/config";
 import type {ClientManifest} from "@verso-js/contract";
@@ -64,7 +64,7 @@ function bootstrapOffset(html: string): number {
 function expectPageEnd(html: string) {
   expect(html.endsWith("</body></html>")).toBe(true);
   const fns = findPipeCalls(html).map((c) => c.fn);
-  expect(fns).toContain(FN_SIGNAL_ROOTS_COMPLETE);
+  expect(fns).toContain(FN_SIGNAL_END_OF_ELEMENTS);
   expect(fns.at(-1)).toBe(FN_SIGNAL_END_OF_DATA);
 }
 
@@ -570,14 +570,14 @@ describe("handlePage rendering", () => {
       const fns = callFns(sr.text());
 
       const endIdx = fns.indexOf(FN_SIGNAL_END_OF_DATA);
-      const rootsCompleteIdx = fns.indexOf(FN_SIGNAL_ROOTS_COMPLETE);
+      const endOfElementsIdx = fns.indexOf(FN_SIGNAL_END_OF_ELEMENTS);
       const lastLateIdx = fns.lastIndexOf(FN_RECEIVE_LATE_DATA_ARRIVAL);
 
       expect(fns.filter((f) => f === FN_SIGNAL_END_OF_DATA)).toHaveLength(1);
       expect(fns.at(-1)).toBe(FN_SIGNAL_END_OF_DATA);
-      expect(rootsCompleteIdx).toBeGreaterThanOrEqual(0);
+      expect(endOfElementsIdx).toBeGreaterThanOrEqual(0);
       expect(lastLateIdx).toBeGreaterThanOrEqual(0);
-      expect(endIdx).toBeGreaterThan(rootsCompleteIdx);
+      expect(endIdx).toBeGreaterThan(endOfElementsIdx);
       expect(endIdx).toBeGreaterThan(lastLateIdx);
     });
 
