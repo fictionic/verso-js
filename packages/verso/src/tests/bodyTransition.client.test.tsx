@@ -1,4 +1,4 @@
-import {describe, test, expect, beforeEach, afterEach, vi} from 'vitest';
+import {describe, test, expect, beforeEach, afterEach, onTestFinished, vi} from 'vitest';
 import {useState, type ReactElement} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
@@ -39,6 +39,23 @@ function plantLostRoot(index: number, text: string): HTMLElement {
   node.textContent = text;
   document.body.appendChild(node);
   return node;
+}
+
+function Boom(): never {
+  throw new Error('boom');
+}
+
+// react 19 sends an uncaught render error to reportError, which fires a window
+// error event. this collects those errors and stops jsdom from reporting them.
+function catchWindowErrors(): unknown[] {
+  const errors: unknown[] = [];
+  const onError = (e: ErrorEvent) => {
+    e.preventDefault();
+    errors.push(e.error);
+  };
+  window.addEventListener('error', onError);
+  onTestFinished(() => window.removeEventListener('error', onError));
+  return errors;
 }
 
 // mounts a Counter and clicks it once, so its state is 1
@@ -116,6 +133,16 @@ describe('BodyElementTransitioner', () => {
 
       expect(rootNodes()[0]!.textContent).toBe('B:0');
     });
+
+    test('a root that throws during render is reported and left empty; later roots still render', async () => {
+      const manager = new ReactRootManager();
+      const errors = catchWindowErrors();
+
+      await mount(manager, [<Boom />, <div>B</div>]);
+
+      expect(errors).toEqual([expect.objectContaining({message: 'boom'})]);
+      expect(rootNodes().map((n) => n.innerHTML)).toEqual(['', '<div>B</div>']);
+    });
   });
 
   describe('reuse path (reuseDom: true), matching shape', () => {
@@ -177,6 +204,20 @@ describe('BodyElementTransitioner', () => {
       expect(node.getAttribute(PAGE_ELEMENT_TOKEN_IDX_ATTR)).toBe('0');
       expect(node.hasAttribute(PAGE_ROOT_ELEMENT_ATTR)).toBe(true);
       expect(node.textContent).toBe('B');
+    });
+
+    test('a reused root that throws during render is reported and left empty; later roots are still reused', async () => {
+      const manager = new ReactRootManager();
+      await mount(manager, [<div>A</div>, <div>B</div>]);
+      const [node0, node1] = rootNodes();
+      const errors = catchWindowErrors();
+
+      await transition(manager, [<Boom />, <div>B2</div>], true);
+
+      expect(errors).toEqual([expect.objectContaining({message: 'boom'})]);
+      expect(rootNodes()).toEqual([node0, node1]);
+      expect(node0!.innerHTML).toBe('');
+      expect(node1!.innerHTML).toBe('<div>B2</div>');
     });
   });
 
