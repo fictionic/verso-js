@@ -85,6 +85,25 @@ describe("StyleTransitioner", () => {
     expect(sharedAfter[0]).toBe(sharedNode);
     expect(document.head.contains(sharedNode)).toBe(true);
   });
+
+  // e.g. a short network failure, then a navigation to another page of the
+  // same route
+  test("a stylesheet that failed to load is loaded again on the next transition that needs it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const t = new StyleTransitioner(manifest);
+
+    const first = t.transitionStyles("b", []);
+    await tick();
+    const failedNode = styleLinks().find((n) => n.getAttribute("href") === "/page-b.css")!;
+    failedNode.dispatchEvent(new Event("error"));
+    await settleStyles(first);
+
+    await settleStyles(t.transitionStyles("b", []));
+
+    const pageB = styleLinks().filter((n) => n.getAttribute("href") === "/page-b.css");
+    expect(pageB).toHaveLength(1);
+    expect(pageB[0]).not.toBe(failedNode);
+  });
 });
 
 describe("ScriptTransitioner", () => {

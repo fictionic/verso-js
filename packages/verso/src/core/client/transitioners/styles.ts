@@ -59,7 +59,9 @@ export class StyleTransitioner {
               dfd.resolve(newNode);
             };
             newNode.onerror = (e) => {
-              console.error("failed to load stylesheet", e);
+              console.error(`[verso] failed to load stylesheet ${key}; removing`, e);
+              newNode.remove();
+              this.loaded.delete(key);
               dfd.reject();
             }
           } else {
