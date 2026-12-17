@@ -190,18 +190,17 @@ export class ClientController {
                 console.error(`[verso] error hydrating root ${i}: DOM node not found; skipping`);
                 return;
               case 'found':
-                try {
-                  if (didAbort()) {
-                    // the node might have been found before the abort signal
-                    // was tripped.
-                    return;
-                  }
-                  const { node } = result;
-                  const reactRoot = flushSync(() => hydrateRoot(node, reactElement));
-                  this.reactRootManager.registerReactRoot(reactRoot, i);
-                } catch (e) {
-                  console.error(`[verso] error hydrating root ${i}`, e);
+                if (didAbort()) {
+                  // the node might have been found before the abort signal
+                  // was tripped.
+                  return;
                 }
+                const { node } = result;
+                // without flushSync, the concurrent scheduler could mount roots
+                // out of order.
+                // also note that react catches and reports its own errors.
+                const reactRoot = flushSync(() => hydrateRoot(node, reactElement));
+                this.reactRootManager.registerReactRoot(reactRoot, i);
                 break;
               default:
                 exhaustive(result);

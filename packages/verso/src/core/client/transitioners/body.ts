@@ -190,12 +190,8 @@ export class BodyElementTransitioner {
         this.currentContainer.appendChild(newNode);
         const reactRoot = createRoot(newNode);
         this.reactRootManager.registerReactRoot(reactRoot, index);
-        try {
-          // without flushSync, the concurrent scheduler could mount roots out of order
-          flushSync(() => reactRoot.render(reactElement));
-        } catch (err) {
-          console.error("[verso] error rendering root", err);
-        }
+        // see comment in controller.ts about flushSync and error handling
+        flushSync(() => reactRoot.render(reactElement));
         break;
       }
       default:

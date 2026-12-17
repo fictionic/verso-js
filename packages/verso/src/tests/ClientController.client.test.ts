@@ -328,26 +328,6 @@ describe('ClientController', () => {
         expect(root0.unmount).not.toHaveBeenCalled();
       });
 
-      test('a root that fails to hydrate is logged; later roots still hydrate and hydration completes', async () => {
-        setupPipe();
-        plantRoot(0);
-        const node1 = plantRoot(1);
-        const err = new Error('hydrate failed');
-        hydrateRoot.mockImplementationOnce(() => { throw err; });
-        const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-        const controller = makeController(() => [createElement('div', {}, 'A'), createElement('div', {}, 'B')]);
-
-        const hydrating = controller.hydrate();
-        await tick();
-        hydrateUpTo(1);
-        signalEndOfElements();
-        await hydrating;
-
-        expect(errSpy).toHaveBeenCalledWith('[verso] error hydrating root 0', err);
-        expect(hydrateRoot).toHaveBeenCalledTimes(2);
-        expect(hydrateRoot.mock.calls[1]![0]).toBe(node1);
-      });
-
       // e.g. a browser extension or an html optimizer removed it
       test('a root with no DOM node is logged; later roots still hydrate and hydration completes', async () => {
         setupPipe();
