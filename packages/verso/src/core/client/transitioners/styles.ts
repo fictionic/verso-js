@@ -101,7 +101,7 @@ export class StyleTransitioner {
     };
   }
 
-  findViteStyle(viteId: string): HTMLStyleElement | null {
+  private findViteStyle(viteId: string): HTMLStyleElement | null {
     // vite IDs are absolute file paths, which can contain arbitrary characters.
     // instead of escaping them in the querySelector, just iterate in js
     for (const node of document.querySelectorAll<HTMLStyleElement>(`style[${DEV_VITE_STYLE_ID_ATTR}]`)) {
@@ -110,7 +110,7 @@ export class StyleTransitioner {
     return null;
   }
 
-  keyFor(stylesheet: Stylesheet): string {
+  private keyFor(stylesheet: Stylesheet): string {
     if (globalThis.IS_DEV) {
       const { dataAttr } = stylesheet;
       if (dataAttr?.name === DEV_VITE_STYLE_ID_ATTR && dataAttr.value) {
@@ -123,7 +123,7 @@ export class StyleTransitioner {
     return stylesheet.text;
   }
 
-  keyForNode(node: StyleElement): string {
+  private keyForNode(node: StyleElement): string {
     if (globalThis.IS_DEV) {
       const viteAttr = node.getAttribute(DEV_VITE_STYLE_ID_ATTR);
       if (viteAttr) {
@@ -140,7 +140,7 @@ export class StyleTransitioner {
     return this.keyFor(stylesheet);
   }
 
-  createStyleNode(style: Stylesheet): StyleElement {
+  private createStyleNode(style: Stylesheet): StyleElement {
     if ('href' in style) {
       const node = document.createElement('link');
       setNodeAttrs(node, getStyleAttrs(style));
@@ -152,7 +152,7 @@ export class StyleTransitioner {
     return node;
   }
 
-  async getRouteStylesheets(routeName: string): Promise<Stylesheet[]> {
+  private async getRouteStylesheets(routeName: string): Promise<Stylesheet[]> {
     if (globalThis.IS_DEV) {
       try {
         const res = await nativeFetch(`${DEV_ROUTE_CSS_PATH}?route=${encodeURIComponent(routeName)}`);
