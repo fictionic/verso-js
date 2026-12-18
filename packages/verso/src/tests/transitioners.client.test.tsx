@@ -29,12 +29,19 @@ afterEach(() => {
   document.head.innerHTML = "";
 });
 
+// jsdom never loads a <link>, so its `sheet` is always null. a loaded link has
+// a sheet, so set one by hand.
+function markLoaded(link: HTMLLinkElement) {
+  Object.defineProperty(link, "sheet", {value: {}, configurable: true});
+}
+
 // jsdom never fires `load` for <link>, so fire it by hand after the appends
 async function settleStyles(promise: Promise<() => void>): Promise<() => void> {
   await tick();
-  document.head
-    .querySelectorAll("link")
-    .forEach((link) => link.dispatchEvent(new Event("load")));
+  document.head.querySelectorAll("link").forEach((link) => {
+    markLoaded(link);
+    link.dispatchEvent(new Event("load"));
+  });
   return promise;
 }
 
@@ -48,11 +55,13 @@ function hasStyleHref(href: string): boolean {
   return styleLinks().some((n) => n.getAttribute("href") === href);
 }
 
-function seedServerStyle(href: string): HTMLLinkElement {
+// loaded: false makes a link that failed, or is still loading, at hydration
+function seedServerStyle(href: string, loaded = true): HTMLLinkElement {
   const link = document.createElement("link");
   link.setAttribute("rel", "stylesheet");
   link.setAttribute("href", href);
   link.setAttribute(PAGE_HEADER_STYLE_ELEMENT_ATTR, "");
+  if (loaded) markLoaded(link);
   document.head.appendChild(link);
   return link;
 }
@@ -103,6 +112,41 @@ describe("StyleTransitioner", () => {
     const pageB = styleLinks().filter((n) => n.getAttribute("href") === "/page-b.css");
     expect(pageB).toHaveLength(1);
     expect(pageB[0]).not.toBe(failedNode);
+  });
+
+  // async module scripts do not wait for stylesheets, so at hydration a server
+  // link can have failed already, or still be loading
+  test("a server stylesheet with no sheet at hydration is loaded again on the next transition that needs it", async () => {
+    const serverNode = seedServerStyle("/shared.css", false);
+    const t = new StyleTransitioner(manifest);
+    t.readServerStyles();
+
+    await settleStyles(t.transitionStyles("a", []));
+
+    const shared = styleLinks().filter((n) => n.getAttribute("href") === "/shared.css");
+    expect(shared).toHaveLength(1);
+    expect(shared[0]).not.toBe(serverNode);
+    expect(document.head.contains(serverNode)).toBe(false);
+  });
+
+  test("a stylesheet listed two times in one transition gives one link, and the transition settles", async () => {
+    const t = new StyleTransitioner(manifest);
+
+    await settleStyles(t.transitionStyles("b", [{href: "/page-b.css"}]));
+
+    expect(styleLinks().filter((n) => n.getAttribute("href") === "/page-b.css")).toHaveLength(1);
+  });
+
+  test("a stylesheet listed two times in one transition that fails to load leaves no node behind", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const t = new StyleTransitioner(manifest);
+
+    const transitioning = t.transitionStyles("b", [{href: "/page-b.css"}]);
+    await tick();
+    styleLinks().find((n) => n.getAttribute("href") === "/page-b.css")!.dispatchEvent(new Event("error"));
+    await settleStyles(transitioning);
+
+    expect(hasStyleHref("/page-b.css")).toBe(false);
   });
 });
 
@@ -226,6 +270,32 @@ devOnly(() => {
     // Vite keeps the node in its sheetsMap for hot reload
     expect(document.head.contains(planted)).toBe(true);
     expect(planted.disabled).toBe(true);
+  });
+
+  // in dev, the server sends a <link> with the vite id. a disabled <link> has no
+  // sheet, so the prod check for a failed server stylesheet must not run here.
+  test("re-enables a disabled server <link> on transition back (does not replace it)", async () => {
+    const link = document.createElement("link");
+    link.setAttribute("rel", "stylesheet");
+    link.setAttribute("href", "/ignored.css");
+    link.setAttribute(DEV_VITE_STYLE_ID_ATTR, VITE_A);
+    link.setAttribute(PAGE_HEADER_STYLE_ELEMENT_ATTR, "");
+    document.head.appendChild(link);
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const t = new StyleTransitioner(manifest);
+    t.readServerStyles();
+
+    const cleanup = await t.transitionStyles("b", []);
+    cleanup();
+    expect(link.disabled).toBe(true);
+
+    await t.transitionStyles("a", [viteStylesheet(VITE_A)]);
+
+    expect(document.head.contains(link)).toBe(true);
+    expect(link.disabled).toBe(false);
+    // a replaced link would make the transition look for an injected vite
+    // <style>, which is not there, and log an error
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
   test("re-enables a previously-disabled node on transition back", async () => {

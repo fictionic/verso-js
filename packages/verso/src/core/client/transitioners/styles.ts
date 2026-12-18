@@ -19,7 +19,13 @@ export class StyleTransitioner {
       `link[${PAGE_HEADER_STYLE_ELEMENT_ATTR}],style[${PAGE_HEADER_STYLE_ELEMENT_ATTR}]`,
     );
     serverStyles.forEach((node) => {
-      this.loaded.set(this.keyForNode(node), node);
+      const key = this.keyForNode(node);
+      // filter out duplicates from the server render, at least for tracking purposes
+      if (this.loaded.has(key)) {
+        console.warn(`[verso] encountered duplicate stylesheet: ${key}; it will not be cleaned up on transition`);
+        return;
+      }
+      this.loaded.set(key, node);
     });
     // in dev, we have sent down links to the vite style assets with the proper data-vite-dev-id
     // attribute. vite is smart enough to recognize these--it won't load a duplicate inline style,
@@ -36,10 +42,21 @@ export class StyleTransitioner {
       ...routeStylesheets,
       ...pageStylesheets,
     ];
-    const nodePromises: Array<Promise<StyleElement>> = newStylesheets.map((stylesheet) => {
+    // filter out duplicates in the new page
+    const stylesheetsByKey: Map<string, Stylesheet> = new Map();
+    for (const stylesheet of newStylesheets) {
       const key = this.keyFor(stylesheet);
-      if (this.loaded.has(key)) {
-        return Promise.resolve(this.loaded.get(key)!);
+      if (stylesheetsByKey.has(key)) {
+        console.warn(`[verso] encountered duplicate stylesheet: ${key}; ignoring`);
+        continue;
+      }
+      stylesheetsByKey.set(key, stylesheet);
+    }
+    const nodePromises: Array<Promise<StyleElement>> = stylesheetsByKey.values().map((stylesheet) => {
+      const key = this.keyFor(stylesheet);
+      const existingNode = this.getExistingStyleNode(key);
+      if (existingNode) {
+        return Promise.resolve(existingNode);
       } else {
         if (globalThis.IS_DEV) {
           // vite will have automatically injected a new style. just use that.
@@ -72,7 +89,7 @@ export class StyleTransitioner {
           return dfd.promise;
         }
       }
-    });
+    }).toArray();
     const results = await Promise.allSettled(nodePromises);
     results.forEach((result) => {
       if (result.status === 'fulfilled') {
@@ -86,11 +103,10 @@ export class StyleTransitioner {
         }
       }
     });
-    const currentKeys = new Set(newStylesheets.map(s => this.keyFor(s)));
     return () => {
       // return a function that cleans up dangling styles from the previous route
       for (const [key, node] of this.loaded) {
-        if (currentKeys.has(key)) continue;
+        if (stylesheetsByKey.has(key)) continue;
         if (globalThis.IS_DEV) {
           node.disabled = true; // keep in DOM for vite's sheetsMap
         } else {
@@ -99,6 +115,26 @@ export class StyleTransitioner {
         }
       }
     };
+  }
+
+  private getExistingStyleNode(key: string): StyleElement | null {
+    const node = this.loaded.get(key);
+    if (!node) return null;
+    if (!node.sheet && !globalThis.IS_DEV) {
+      // stylesheets that came down in the server html might fail to load, and
+      // we can't catch those errors in js. we detect them after the fact.
+      // NOTE it's possible that some server styles are still pending when we
+      // run, but it's unlikely.
+      // ALSO NOTE: we skip this check in dev because we expect `sheet` to be
+      // null on styles in the case where the user transitions away and back to
+      // a given page. vite disables styles instead of removing the node, and
+      // this makes `sheet` null.
+      console.warn(`[verso] stylesheet from server failed to download: ${key}; removing`);
+      node.remove();
+      this.loaded.delete(key);
+      return null;
+    }
+    return node;
   }
 
   private findViteStyle(viteId: string): HTMLStyleElement | null {
