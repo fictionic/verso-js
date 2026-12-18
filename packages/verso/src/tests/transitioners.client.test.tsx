@@ -148,6 +148,37 @@ describe("StyleTransitioner", () => {
 
     expect(hasStyleHref("/page-b.css")).toBe(false);
   });
+
+  describe("inline style text that contains </style", () => {
+    const TEXT = 'a::after{content:"</style>"}';
+
+    test("a server <style> is reused, not added again", async () => {
+      // the server writes "</style" as "<\/style", so that the text does not
+      // close the tag
+      const serverNode = document.createElement("style");
+      serverNode.setAttribute(PAGE_HEADER_STYLE_ELEMENT_ATTR, "");
+      serverNode.textContent = 'a::after{content:"<\\/style>"}';
+      document.head.appendChild(serverNode);
+      const t = new StyleTransitioner(manifest);
+      t.readServerStyles();
+
+      await settleStyles(t.transitionStyles("a", [{text: TEXT}]));
+
+      const styles = document.head.querySelectorAll("style");
+      expect(styles).toHaveLength(1);
+      expect(styles[0]).toBe(serverNode);
+    });
+
+    test("a new <style> gets the full text", async () => {
+      const t = new StyleTransitioner(manifest);
+
+      await settleStyles(t.transitionStyles("a", [{text: TEXT}]));
+
+      const styles = document.head.querySelectorAll("style");
+      expect(styles).toHaveLength(1);
+      expect(styles[0]!.textContent).toBe(TEXT);
+    });
+  });
 });
 
 describe("ScriptTransitioner", () => {

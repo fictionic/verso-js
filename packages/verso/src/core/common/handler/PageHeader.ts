@@ -30,6 +30,10 @@ export function makeLinkStylesheet(href: string): Stylesheet {
   return { href };
 }
 
+export function escapeStyleText(s: string): string {
+  return s.replace(/<\/style/gi, '<\\/style');
+}
+
 export type Script = &
   { type?: string; } &
   ({

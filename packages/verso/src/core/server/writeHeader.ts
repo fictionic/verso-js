@@ -1,4 +1,4 @@
-import {getLinkTagAttrs, getMetaTagAttrs, getStyleAttrs} from "../common/handler/Page";
+import {escapeStyleText, getLinkTagAttrs, getMetaTagAttrs, getStyleAttrs} from "../common/handler/Page";
 import type {StandardizedPage, Stylesheet, LinkTag, MetaTag, Attrs} from "../common/handler/Page";
 
 export async function writeHeader(page: StandardizedPage, write: (html: string) => void) {
@@ -58,8 +58,4 @@ function renderAttrs(attrs: Attrs): string {
 
 function escapeHtml(v: string): string {
   return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function escapeStyleText(s: string): string {
-  return s.replace(/<\/style/gi, '<\\/style');
 }
