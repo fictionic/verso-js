@@ -149,6 +149,40 @@ describe("StyleTransitioner", () => {
     expect(hasStyleHref("/page-b.css")).toBe(false);
   });
 
+  test("puts stylesheets in the order global, route, page, and moves server nodes into place", async () => {
+    const pageB = seedServerStyle("/page-b.css");
+    const shared = seedServerStyle("/shared.css");
+    const t = new StyleTransitioner(manifest);
+    t.readServerStyles();
+
+    await settleStyles(t.transitionStyles("b", [{href: "/page.css"}, {text: ".x{}"}]));
+
+    const nodes = Array.from(document.head.querySelectorAll<HTMLElement>('link[rel="stylesheet"], style'));
+    expect(nodes.map((n) => n.getAttribute("href") ?? n.textContent)).toEqual([
+      "/shared.css",
+      "/page-b.css",
+      "/page.css",
+      ".x{}",
+    ]);
+    expect(nodes[0]).toBe(shared);
+    expect(nodes[1]).toBe(pageB);
+  });
+
+  test("a server <style> with the same text is reused, not added again", async () => {
+    const serverNode = document.createElement("style");
+    serverNode.setAttribute(PAGE_HEADER_STYLE_ELEMENT_ATTR, "");
+    serverNode.textContent = ".x{}";
+    document.head.appendChild(serverNode);
+    const t = new StyleTransitioner(manifest);
+    t.readServerStyles();
+
+    await settleStyles(t.transitionStyles("a", [{text: ".x{}"}]));
+
+    const styles = document.head.querySelectorAll("style");
+    expect(styles).toHaveLength(1);
+    expect(styles[0]).toBe(serverNode);
+  });
+
   describe("inline style text that contains </style", () => {
     const TEXT = 'a::after{content:"</style>"}';
 
