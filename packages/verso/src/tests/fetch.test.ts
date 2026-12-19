@@ -1,4 +1,4 @@
-import { describe, expect, vi, beforeEach, type Mock } from 'vitest';
+import { describe, expect, vi, beforeEach, onTestFinished, type Mock } from 'vitest';
 import type { Serve } from '@verso-js/contract';
 import { Fetch, setFetchInterceptor } from '../core/common/fetch/Fetch';
 import { nativeFetch } from '../core/common/fetch/nativeFetch';
@@ -392,6 +392,50 @@ describe('Fetch orchestration', () => {
         Fetch.clientInit();
         await Fetch.fetch(URL);
         expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('Cached errors before the client fetch', () => {
+      function trackUnhandledRejections(): unknown[] {
+        const reasons: unknown[] = [];
+        const listener = (reason: unknown) => { reasons.push(reason); };
+        process.on('unhandledRejection', listener);
+        onTestFinished(() => { process.off('unhandledRejection', listener); });
+        return reasons;
+      }
+
+      // the client fetch runs in a later task than clientInit (e.g. after the
+      // route handler's dynamic import)
+      const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+      testWithRLS('a rehydrated error is not reported as unhandled before the client fetch', async () => {
+        const unhandled = trackUnhandledRejections();
+        Fetch.clientInit({
+          [URL]: [{
+            aux: { method: 'GET', query: '', body: null },
+            data: { response: null, error: { name: 'Error', message: 'server boom' }, requesters: 1 },
+          }],
+        });
+        await nextTask();
+        await expect(Fetch.fetch(URL)).rejects.toThrow('server boom');
+        expect(unhandled).toEqual([]);
+      });
+
+      testWithRLS('a late-arrival error is not reported as unhandled before the client fetch', async () => {
+        const unhandled = trackUnhandledRejections();
+        Fetch.clientInit({
+          [URL]: [{
+            aux: { method: 'GET', query: '', body: null },
+            data: { response: null, error: null, requesters: 1 },
+          }],
+        });
+        Fetch.getClientCache()!.receiveLateArrivalData(
+          { url: URL, method: 'GET', body: null },
+          { response: null, error: { name: 'Error', message: 'late boom' }, requesters: 1 },
+        );
+        await nextTask();
+        await expect(Fetch.fetch(URL)).rejects.toThrow('late boom');
+        expect(unhandled).toEqual([]);
       });
     });
   });

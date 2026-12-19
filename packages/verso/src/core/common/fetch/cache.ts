@@ -271,6 +271,9 @@ export class FetchClientCache extends FetchCache {
         if (error) {
           // on the client, reject with a reconstructed version of the original
           // error from the server
+          dfd.promise.catch(() => {}); // prevent unhandled rejection
+          // (this rehydration happens before clientside fetch replay can attach
+          // error handlers)
           dfd.reject(unmarshallError(error));
         } else if (cachedResponse) {
           dfd.resolve({ kind: 'cachedResponse', cachedResponse });
@@ -311,6 +314,10 @@ export class FetchClientCache extends FetchCache {
     const entry = this.ensureEntry(this.findEntry(req));
     entry.data = data;
     if (data.error) {
+      entry.dfd.promise.catch(() => {}); // prevent unhandled rejection
+      // (clientside error handlers should already be attached, unless the app
+      // is not isomorphic. but it would be rude for us to allow an unhandled
+      // rejection as "punishment".)
       entry.dfd.reject(unmarshallError(data.error));
     } else {
       // TODO is this nonnull assertion safe?
