@@ -8,12 +8,15 @@ export type HandlerResponse = {
   body: BodyInit;
 };
 
-export function dispatchHandler(handler: AnyStandardizedHandler): HandlerResponse {
+export async function dispatchHandler(handler: AnyStandardizedHandler): Promise<HandlerResponse> {
   switch(handler.type) {
     case 'page':
+      // we can start streaming a page response right away.
       return handlePage(handler);
     case 'endpoint':
-      return handleEndpoint(handler);
+      // with an endpoint, we have to wait until the responsedata promise is
+      // resolved. if it rejects, that's a 500 (handled by hattip).
+      return await handleEndpoint(handler);
     default:
       exhaustive(handler);
   }

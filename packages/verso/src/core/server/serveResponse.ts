@@ -80,7 +80,7 @@ export function serveResponse({
 
     const handlerHeaders = handler.getHeaders();
     concatHeaders(handlerHeaders);
-    const { contentType, body } = dispatchHandler(handler);
+    const { contentType, body } = await dispatchHandler(handler);
     headers.append('Content-Type', contentType);
     return new Response(body, {
       status: statusCode,
