@@ -214,5 +214,48 @@ describe('FetchCache', () => {
       const bytes = new Uint8Array(await response.arrayBuffer());
       expect(bytes).toEqual(originalBytes);
     });
+
+    describe('server dehydrate -> JSON -> client rehydrate', () => {
+      // the pipe sends the dehydrated cache as JSON
+      function roundTrip(server: FetchServerCache): FetchClientCache {
+        const client = new FetchClientCache();
+        client.rehydrate(JSON.parse(JSON.stringify(server.dehydrate())) as DehydratedCache);
+        return client;
+      }
+
+      test('a text response replays with the same body and status', async () => {
+        const server = new FetchServerCache();
+        const req: CacheableRequest = { url: `${URL}?b=2&a=1`, method: 'GET', body: null };
+        server.receiveRequest(req);
+        await server.receiveResponse(req, new Response('not here', { status: 404, headers: { 'Content-Type': 'text/plain' } }));
+
+        const response = await expectCachedResponse(roundTrip(server), req);
+        expect(response.status).toBe(404);
+        expect(await response.text()).toBe('not here');
+      });
+
+      test('a binary response replays with the same bytes', async () => {
+        const bytes = new Uint8Array([0, 1, 254, 255]);
+        const server = new FetchServerCache();
+        const req: CacheableRequest = { url: URL, method: 'GET', body: null };
+        server.receiveRequest(req);
+        await server.receiveResponse(req, new Response(bytes, { headers: { 'Content-Type': 'image/png' } }));
+
+        const response = await expectCachedResponse(roundTrip(server), req);
+        expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+      });
+
+      test('an error replays with the same name and message', async () => {
+        const server = new FetchServerCache();
+        const req: CacheableRequest = { url: URL, method: 'GET', body: null };
+        const { responsePromise } = server.receiveRequest(req);
+        server.receiveError(req, new TypeError('network failure'));
+        await expect(responsePromise).rejects.toThrow('network failure');
+
+        const received = roundTrip(server).receiveRequest(req);
+        if (received.kind !== 'hit') throw new Error('expected a cache hit');
+        await expect(received.resultPromise).rejects.toMatchObject({ name: 'TypeError', message: 'network failure' });
+      });
+    });
   });
 });

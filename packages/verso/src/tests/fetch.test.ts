@@ -5,6 +5,7 @@ import { nativeFetch } from '../core/common/fetch/nativeFetch';
 import type { DehydratedCache } from '../core/common/fetch/cache';
 import type { ServerSettings } from '../core/config';
 import { ServerCookies } from '../core/server/ServerCookies';
+import { initAbort } from '../core/common/abort';
 import { testWithRLS } from '../userland/testing/rls';
 import { serverSide, clientSide } from '../userland/testing/isomorphic';
 
@@ -182,6 +183,48 @@ describe('Fetch orchestration', () => {
     });
 
     describePathRelativeUrls(() => initServer({ cookies: true }));
+
+    describe('Abort signals', () => {
+      const url = 'https://api.example.com/data';
+
+      // the mock request settles only when its signal aborts
+      function hangUntilAborted() {
+        mockFetch.mockImplementation((input) => new Promise((_, reject) => {
+          const { signal } = input as Request;
+          signal.addEventListener('abort', () => reject(signal.reason));
+        }));
+      }
+
+      testWithRLS('the caller signal aborts the request', async () => {
+        initServer();
+        initAbort(new AbortController().signal);
+        hangUntilAborted();
+        const caller = new AbortController();
+        const res = Fetch.fetch(url, { signal: caller.signal });
+        caller.abort();
+        await expect(res).rejects.toMatchObject({ name: 'AbortError' });
+      });
+
+      testWithRLS('the verso signal aborts a request with no caller signal', async () => {
+        initServer();
+        const verso = new AbortController();
+        initAbort(verso.signal);
+        hangUntilAborted();
+        const res = Fetch.fetch(url);
+        verso.abort();
+        await expect(res).rejects.toMatchObject({ name: 'AbortError' });
+      });
+
+      testWithRLS('the verso signal aborts a request with a caller signal', async () => {
+        initServer();
+        const verso = new AbortController();
+        initAbort(verso.signal);
+        hangUntilAborted();
+        const res = Fetch.fetch(url, { signal: new AbortController().signal });
+        verso.abort();
+        await expect(res).rejects.toMatchObject({ name: 'AbortError' });
+      });
+    });
 
     describe('Interceptors', () => {
       testWithRLS('interceptor rewrites the URL: nativeFetch gets the rewritten URL, cache key stays the original', async () => {
@@ -402,6 +445,41 @@ describe('Fetch orchestration', () => {
         Fetch.clientInit(dehydratedWith(1));
         await Fetch.fetch('https://api.example.com/other');
         expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+
+      testWithRLS('an entry with 2 requesters replays twice; the third fetch goes to nativeFetch', async () => {
+        Fetch.clientInit(dehydratedWith(2));
+
+        // in sequence, so the first fetch consumes the entry before the second
+        const r1 = await Fetch.fetch(URL);
+        const r2 = await Fetch.fetch(URL);
+        expect(mockFetch).not.toHaveBeenCalled();
+        expect(await r1.text()).toBe('{"cached":true}');
+        expect(await r2.text()).toBe('{"cached":true}');
+
+        mockFetch.mockResolvedValue(new Response('fresh', { headers: { 'Content-Type': 'text/plain' } }));
+        const r3 = await Fetch.fetch(URL);
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(await r3.text()).toBe('fresh');
+      });
+
+      testWithRLS('a root-relative URL that misses resolves against location.origin', async () => {
+        mockFetch.mockResolvedValue(new Response('miss', { headers: { 'Content-Type': 'text/plain' } }));
+        Fetch.clientInit();
+        await Fetch.fetch('/api/data?x=1');
+        expect(nativeFetchRequest().url).toBe(`${location.origin}/api/data?x=1`);
+      });
+
+      testWithRLS('a root-relative URL hits the cache under its raw URL', async () => {
+        Fetch.clientInit({
+          '/api/data': [{
+            aux: { method: 'GET', query: '', body: null },
+            data: { response: { body: { text: 'cached' }, status: 200 }, error: null, requesters: 1 },
+          }],
+        });
+        const res = await Fetch.fetch('/api/data');
+        expect(mockFetch).not.toHaveBeenCalled();
+        expect(await res.text()).toBe('cached');
       });
 
       testWithRLS('post-hydration (clientInit with no payload) goes straight to nativeFetch', async () => {
