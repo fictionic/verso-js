@@ -100,6 +100,34 @@ const cases: Array<{ name: string; attrs: RenderableHTMLAttributes }> = [
     name: 'data attributes (string and numeric)',
     attrs: { 'data-card': 'user', 'data-count': 5 },
   },
+  {
+    name: 'aria attributes with boolean values',
+    attrs: { 'aria-hidden': true, 'aria-expanded': false },
+  },
+  {
+    name: 'data attributes with boolean values',
+    attrs: { 'data-on': true, 'data-off': false },
+  },
+  {
+    name: 'hidden: false',
+    attrs: { hidden: false },
+  },
+  {
+    name: 'undefined values',
+    attrs: { id: undefined, 'data-x': undefined },
+  },
+  {
+    name: 'empty string values',
+    attrs: { id: '', className: '', style: { color: '' } },
+  },
+  {
+    name: 'CSS custom properties (string and numeric)',
+    attrs: { style: { '--gap': 4, '--accent': 'red' } as React.CSSProperties },
+  },
+  {
+    name: 'float',
+    attrs: { style: { float: 'left' } },
+  },
 ];
 
 describe('wrapper attr serialization: server (renderToString) vs client (setAttrs)', () => {

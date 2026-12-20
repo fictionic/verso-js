@@ -27,13 +27,24 @@ const PROP_MAPPINGS: Record<string, string> = {
 
 function setRenderableAttrs(element: HTMLElement, attrs: RenderableHTMLAttributes) {
   for (const [key, value] of Object.entries(attrs)) {
-    if (value == null || value === false) continue;
+    if (value == null) continue;
     if (key === 'style' && typeof value === 'object') {
+      // the 'style' attribute is rendered specially.
       setStyles(element, value as Record<string, unknown>);
       continue;
     }
     const attrName = PROP_MAPPINGS[key] ?? key;
-    element.setAttribute(attrName, value === true ? '' : String(value));
+    if (typeof value === 'boolean' && !key.startsWith('data-') && !key.startsWith('aria-')) {
+      // boolean attributes, unless they are data- or aria-, render as empty
+      // (i.e. just the attribute name, no value) when true and are omitted when
+      // false.
+      if (value) {
+        element.setAttribute(attrName, '');
+      }
+      continue;
+    }
+    // all other attributes are rendered just by stringifying their value.
+    element.setAttribute(attrName, String(value));
   }
 }
 
