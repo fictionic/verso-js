@@ -32,7 +32,7 @@ export function createServerFactory({
     const routeScriptUrls: Record<string, string[]> = {};
     const routeStylesheets: Record<string, Stylesheet[]> = {};
     for (const [routeName, assets] of Object.entries(manifest.routes)) {
-      routeScriptUrls[routeName] = assets.scripts ?? [];
+      routeScriptUrls[routeName] = assets.scripts;
       routeStylesheets[routeName] = assets.stylesheets.map(makeLinkStylesheet);
     }
     const bundleLoader = createViteBundleLoader({
