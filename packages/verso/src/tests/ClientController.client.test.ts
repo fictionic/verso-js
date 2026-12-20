@@ -432,6 +432,42 @@ describe('ClientController', () => {
         expect(await (await fetchPromise).text()).toBe('network');
       });
     });
+
+    describe('Request replay', () => {
+      // hydrates one root, and returns the request that the resolver got
+      async function hydrateWith(requestData: RequestData): Promise<Request> {
+        setupPipe({}, requestData);
+        plantRoot(0);
+        const { controller, resolveRoute } = makeControllerWithResolver();
+        resolveRoute.mockResolvedValue(homePage(() => [createElement('div', {}, 'A')]));
+
+        const hydrating = controller.hydrate();
+        await tick();
+        hydrateUpTo(0);
+        signalEndOfElements();
+        await hydrating;
+
+        expect(resolveRoute).toHaveBeenCalledTimes(1);
+        return resolveRoute.mock.calls[0]![0];
+      }
+
+      test('a POST page load replays its method and text body', async () => {
+        const req = await hydrateWith({ method: 'POST', url: window.location.href, body: { text: 'a=1' } });
+        expect(req.method).toBe('POST');
+        expect(req.url).toBe(window.location.href);
+        expect(await req.text()).toBe('a=1');
+      });
+
+      test('a POST page load replays a binary body as the same bytes', async () => {
+        const bytes = new Uint8Array([0, 1, 254, 255]);
+        const req = await hydrateWith({
+          method: 'POST',
+          url: window.location.href,
+          body: { text: bytes.toBase64(), isBinary: true },
+        });
+        expect(new Uint8Array(await req.arrayBuffer())).toEqual(bytes);
+      });
+    });
   });
 
   describe('navigate', () => {

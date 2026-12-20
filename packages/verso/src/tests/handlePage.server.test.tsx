@@ -333,6 +333,15 @@ describe("handlePage rendering", () => {
       expect(findPipeValue(body, CLIENT_MANIFEST_KEY)).toBeUndefined();
     });
 
+    test("the request data for a GET page load has the method, the url, and a null body", async () => {
+      const body = await responseBodyAsString(await run(req(undefined, "/?q=1"), routes, okPage([<div>X</div>])));
+      expect(findPipeValue(body, REQUEST_DATA_KEY)).toEqual({
+        method: "GET",
+        url: "http://localhost/?q=1",
+        body: null,
+      });
+    });
+
     test("the request data holds a POST body, even after app code reads getRequest().body", async () => {
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
       const postRoutes: RoutesMap = {home: {path: "/", handler: "H", method: "POST"}};

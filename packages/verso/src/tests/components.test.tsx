@@ -1,14 +1,17 @@
 import React from 'react';
 import { renderToString } from 'react-dom/server';
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, vi, afterEach } from 'vitest';
 import {
   makeRootComponent,
   ensureRootElement,
   scheduleRootRender,
   useRootData,
+  useRootIndex,
   Root,
   type AnyRootElement,
 } from '../core/common/components/Root';
+import { initAbort } from '../core/common/abort';
+import { testWithRLS } from '../userland/testing/rls';
 import {
   RootContainer,
 } from '../core/common/components/RootContainer';
@@ -119,6 +122,73 @@ describe('useRootData', () => {
     const rendered = await scheduleRootRender(element, 0).promise;
     renderToString(rendered);
     expect(captured).toBeUndefined();
+  });
+
+  describe('a when that rejects', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    // renders a Root whose when rejects, and returns what useRootData gave
+    async function renderRejectedRoot(): Promise<unknown> {
+      let captured: unknown = 'initial';
+      const Capturer: React.FC = () => {
+        captured = useRootData();
+        return null;
+      };
+      const element = <Root when={Promise.reject(new Error('when boom'))}><Capturer /></Root>;
+      const rendered = await scheduleRootRender(element as AnyRootElement, 0).promise;
+      renderToString(rendered);
+      return captured;
+    }
+
+    testWithRLS('is logged, and useRootData returns null', async () => {
+      initAbort(new AbortController().signal);
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(await renderRejectedRoot()).toBeNull();
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining("rejection from Root 'when' promise"),
+        expect.objectContaining({ message: 'when boom' }),
+      );
+    });
+
+    testWithRLS('after an abort is not logged, and useRootData returns null', async () => {
+      const ac = new AbortController();
+      initAbort(ac.signal);
+      ac.abort();
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(await renderRejectedRoot()).toBeNull();
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  test('outside a Root throws', () => {
+    const Capturer: React.FC = () => {
+      useRootData();
+      return null;
+    };
+    expect(() => renderToString(<Capturer />)).toThrow('outside a Root');
+  });
+});
+
+describe('useRootIndex', () => {
+  test('inside a root returns its index', async () => {
+    let captured: number | undefined;
+    const Capturer: React.FC = () => {
+      captured = useRootIndex();
+      return null;
+    };
+    const rendered = await scheduleRootRender(<Root><Capturer /></Root> as AnyRootElement, 7).promise;
+    renderToString(rendered);
+    expect(captured).toBe(7);
+  });
+
+  test('outside a Root throws', () => {
+    const Capturer: React.FC = () => {
+      useRootIndex();
+      return null;
+    };
+    expect(() => renderToString(<Capturer />)).toThrow('outside a Root');
   });
 });
 
