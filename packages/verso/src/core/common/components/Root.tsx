@@ -96,7 +96,7 @@ export function scheduleRootRender(element: AnyRootElement, index: number): Sche
 function useRootContext(): RootContextType {
   const value = useContext(RootContext);
   if (value === NO_ROOT) {
-    throw new Error('[verso] useRootData() called outside a Root!');
+    throw new Error('Cannot call useRoot*() outside a Root');
   }
   return value;
 }
