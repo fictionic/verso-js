@@ -14,7 +14,7 @@ import {
 } from '../core/common/components/RootContainer';
 import { TheFold } from '../core/common/components/TheFold';
 import { PAGE_ELEMENT_TOKEN_IDX_ATTR } from '../core/common/constants';
-import {renderContainerCloseToString, renderContainerOpenToString} from '../core/server/renderElement';
+import {renderContainerCloseToString, renderContainerOpenToString} from '../core/server/page/renderElement';
 import { tick } from './util/promise';
 
 describe('makeRootComponent', () => {

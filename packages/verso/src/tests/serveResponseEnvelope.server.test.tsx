@@ -172,6 +172,35 @@ describe("serveResponse envelope", () => {
       expect(response.status).toBe(500);
       expect(await responseBodyAsString(response)).toBe("Internal Server Error");
     });
+
+    // the head is resolved before the status is sent
+    test("a head method that throws (getTitle) -> 500", async () => {
+      const page = definePage(() => ({
+        getRouteDirective: () => ({kind: "ok"}),
+        getTitle: (): string => {
+          throw new Error("title boom");
+        },
+        getElements: () => [],
+      }));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const response = await run(req(), routes, page);
+      expect(response.status).toBe(500);
+      expect(await responseBodyAsString(response)).toBe("Internal Server Error");
+    });
+
+    test("a head method that rejects (getStylesheets) -> 500", async () => {
+      const page = definePage(() => ({
+        getRouteDirective: () => ({kind: "ok"}),
+        getStylesheets: async () => {
+          throw new Error("stylesheets boom");
+        },
+        getElements: () => [],
+      }));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const response = await run(req(), routes, page);
+      expect(response.status).toBe(500);
+      expect(await responseBodyAsString(response)).toBe("Internal Server Error");
+    });
   });
 
   describe("Non-2XX bodies", () => {

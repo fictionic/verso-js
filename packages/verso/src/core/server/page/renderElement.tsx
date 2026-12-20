@@ -1,6 +1,6 @@
 import {renderToString} from "react-dom/server";
-import type {RenderableHTMLAttributes} from "../common/components/attrs"
-import {PAGE_ELEMENT_TOKEN_IDX_ATTR, PAGE_ROOT_ELEMENT_ATTR} from "../common/constants";
+import type {RenderableHTMLAttributes} from "../../common/components/attrs"
+import {PAGE_ELEMENT_TOKEN_IDX_ATTR, PAGE_ROOT_ELEMENT_ATTR} from "../../common/constants";
 
 export function renderRootToString(index: number, innerHtml: string, attrs: RenderableHTMLAttributes) {
   const renderable = (

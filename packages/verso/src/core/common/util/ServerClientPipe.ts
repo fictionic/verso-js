@@ -24,8 +24,14 @@ const PIPE_READER_INIT = `{
   }
 }`;
 
+export type PipeWriter<Schema extends PipeSchema> = {
+  init: () => void;
+  writeValue: <K extends keyof Schema['data']>(key: K, value: Schema['data'][K]) => void;
+  callFn: <K extends keyof Schema['fns']>(fnName: K, args: Schema['fns'][K]) => void;
+};
+
 export const createPipe = <Schema extends PipeSchema>(pipeName: string) => ({
-  writer(write: (html: string) => void) {
+  writer(write: (html: string) => void): PipeWriter<Schema> {
     return {
       init: () => {
         write(`<script>window.${pipeName} = ${PIPE_READER_INIT};</script>`);

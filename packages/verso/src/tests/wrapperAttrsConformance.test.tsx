@@ -18,7 +18,7 @@ import type { RenderableHTMLAttributes } from '../core/common/components/attrs';
 import {
   renderContainerOpenToString,
   renderRootToString,
-} from '../core/server/renderElement';
+} from '../core/server/page/renderElement';
 import { setContainerAttrs, setRootAttrs } from '../core/client/setAttrs';
 
 function parseHtml(html: string): HTMLElement {

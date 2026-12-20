@@ -1,5 +1,5 @@
 import {describe, test, expect} from 'vitest';
-import {writeHeader, renderOpenTag} from '../core/server/writeHeader';
+import {writeHtmlHeader} from '../core/server/page/writeHtmlHeader';
 import type {StandardizedPage, PageOptionalMethods} from '../core/common/handler/Page';
 import {
   PAGE_HEADER_STYLE_ELEMENT_ATTR,
@@ -14,11 +14,11 @@ function makePage(overrides: Partial<PageOptionalMethods>): StandardizedPage {
 
 async function collect(page: StandardizedPage): Promise<string> {
   const out: string[] = [];
-  await writeHeader(page, s => out.push(s));
+  await writeHtmlHeader(page, s => out.push(s));
   return out.join('');
 }
 
-describe('writeHeader', () => {
+describe('writeHtmlHeader', () => {
   describe('document order & charset', () => {
     test('charset meta is first', async () => {
       const page = makePage({
@@ -27,7 +27,7 @@ describe('writeHeader', () => {
       const html = await collect(page);
       const charsetIdx = html.indexOf('<meta charset="utf-8">');
       const titleIdx = html.indexOf('<title>');
-      expect(charsetIdx).toBe(0);
+      expect(html.startsWith('<head><meta charset="utf-8">')).toBe(true);
       expect(charsetIdx).toBeLessThan(titleIdx);
     });
 
@@ -156,20 +156,3 @@ describe('writeHeader', () => {
   });
 });
 
-describe('renderOpenTag', () => {
-  test('no attrs: no space before >', () => {
-    expect(renderOpenTag('div', {})).toBe('<div>');
-  });
-
-  test('single valued attr: name="value"', () => {
-    expect(renderOpenTag('meta', {charset: 'utf-8'})).toBe('<meta charset="utf-8">');
-  });
-
-  test('valueless attr renders as bare name', () => {
-    expect(renderOpenTag('script', {async: '', src: 'a.js'})).toBe('<script async src="a.js">');
-  });
-
-  test('attr values are HTML-escaped', () => {
-    expect(renderOpenTag('a', {href: '?a=1&b=<2>'})).toBe('<a href="?a=1&amp;b=&lt;2&gt;">');
-  });
-});

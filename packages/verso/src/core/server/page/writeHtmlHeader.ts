@@ -1,12 +1,15 @@
-import {escapeStyleText, getLinkTagAttrs, getMetaTagAttrs, getStyleAttrs} from "../common/handler/Page";
-import type {StandardizedPage, Stylesheet, LinkTag, MetaTag, Attrs} from "../common/handler/Page";
+import type {LinkTag, MetaTag, StandardizedPage, Stylesheet} from "../../common/handler/Page";
+import {escapeStyleText, getLinkTagAttrs, getMetaTagAttrs, getStyleAttrs} from "../../common/handler/Page";
+import {escapeHtml, renderOpenTag} from "./htmlUtil";
 
-export async function writeHeader(page: StandardizedPage, write: (html: string) => void) {
+export async function writeHtmlHeader(page: StandardizedPage, write: (html: string) => void) {
+  write('<head>');
   write(CHARSET_UTF8);
   write(renderMetaTags(await page.getMetaTags()));
   write(renderTitle(await page.getTitle()));
   write(renderLinkTags(await page.getLinkTags()));
   write(renderStylesheets(await page.getStylesheets()));
+  write(`</head>`);
 }
 
 // this is redundant with the Content-Type header in a streaming response, but
@@ -42,20 +45,4 @@ function renderStylesheets(stylesheets: Stylesheet[]): string {
     }
     return `${renderOpenTag('style', attrs)}${escapeStyleText(s.text)}</style>`;
   }).join('\n');
-}
-
-export function renderOpenTag(name: string, attrs: Attrs): string {
-  const a = renderAttrs(attrs);
-  return `<${name}${a ? ` ${a}` : ''}>`;
-}
-
-function renderAttrs(attrs: Attrs): string {
-  return Object.entries(attrs).map(([name, value]) => {
-    if (!value) return name;
-    return `${name}="${escapeHtml(value)}"`;
-  }).join(' ');
-}
-
-function escapeHtml(v: string): string {
-  return v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }

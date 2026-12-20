@@ -1,6 +1,6 @@
 import type {AnyStandardizedHandler} from "../common/handler/RouteHandler";
 import {handleEndpoint} from "./handleEndpoint";
-import {handlePage} from "./handlePage";
+import {handlePage} from "./page/handlePage";
 import {exhaustive} from "../../util/invariant";
 
 export type HandlerResponse = {
