@@ -4,9 +4,13 @@
 //           X-Forwarded-* handling, IP extraction, createRequestAdapter
 //           closure shape, NodeRequestAdapterOptions, parseForwardedHeader,
 //           `warned` flag.
-// Local changes: encryption check via TLSSocket instanceof; flattened the
-//                exported API from createRequestAdapter(opts)(req, res) to plain
-//                toWebRequest(req, res).
+// Local changes:
+//  - encryption check via TLSSocket instanceof
+//  - flattened the exported API from createRequestAdapter(opts)(req, res) to
+//    plain toWebRequest(req, res)
+//  - detect client disconnect via _response_ close, not request close (node
+//    behavior since v16)
+//
 // MIT © Fatih Aygün — see ./LICENSE.
 
 /* eslint-disable @typescript-eslint/ban-ts-comment */
@@ -33,7 +37,7 @@ export function toWebRequest(req: IncomingMessage, res: ServerResponse): Request
 	}
 
 	const controller = new AbortController();
-	req.once("close", () => {
+	res.once("close", () => {
 		if (!res.writableEnded) {
 			controller.abort();
 		}

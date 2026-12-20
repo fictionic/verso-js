@@ -17,6 +17,7 @@
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
+    "test": "bunx vitest run",
     "typecheck": "bunx tsc --noEmit"
   },
   "dependencies": {
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@verso-js/contract": "workspace:*",
-    "@types/node": "^25"
+    "@types/node": "^25",
+    "vitest": "^4.1.0"
   }
 }

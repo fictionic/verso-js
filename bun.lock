@@ -66,6 +66,7 @@
       "devDependencies": {
         "@types/node": "^25",
         "@verso-js/contract": "workspace:*",
+        "vitest": "^4.1.0",
       },
     },
     "packages/playwright": {
