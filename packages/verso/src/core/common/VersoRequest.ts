@@ -4,8 +4,14 @@ import {isServer} from "./env";
 
 /**
  * Represents a request to the Verso server which can be replayed clientside.
+ *
+ * Note that the underlying request is always cloned before any attempt to
+ * consume its body (via `.body`, `.text()`, `.json()`, etc.).
  */
 export class VersoRequest implements Body {
+  /**
+   * The body is never consumed, so this is always false.
+   */
   readonly bodyUsed = false;
 
   constructor(private req: Request) {}
@@ -21,14 +27,8 @@ export class VersoRequest implements Body {
    */
   get method(): string { return this.req.method };
 
-  /**
-   * The HTTP body of the request.
-   */
-  get body(): ReadableStream<Uint8Array<ArrayBuffer>> | null { return this.req.body };
-
-  /**
-   * Body consumers. These each clone the underlying request, so the body is never consumed.
-   */
+  // body consumers
+  get body(): ReadableStream<Uint8Array<ArrayBuffer>> | null { return this.clonedReq().body };
   arrayBuffer(): Promise<ArrayBuffer> { return this.clonedReq().arrayBuffer() };
   blob(): Promise<Blob> { return this.clonedReq().blob() };
   bytes(): Promise<Uint8Array<ArrayBuffer>> { return this.clonedReq().bytes() };

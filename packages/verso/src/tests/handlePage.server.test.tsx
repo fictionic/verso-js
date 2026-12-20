@@ -15,6 +15,7 @@ import {
   FN_RECEIVE_LATE_DATA_EVICTION,
   FN_SIGNAL_END_OF_DATA,
   FN_SIGNAL_END_OF_ELEMENTS,
+  REQUEST_DATA_KEY,
 } from "../core/common/VersoPipe";
 import type {RoutesMap} from "../core/config";
 import type {ClientManifest} from "@verso-js/contract";
@@ -330,6 +331,30 @@ describe("handlePage rendering", () => {
         await run(req(), routes, okPage([<div>X</div>, <TheFold />])),
       );
       expect(findPipeValue(body, CLIENT_MANIFEST_KEY)).toBeUndefined();
+    });
+
+    test("the request data holds a POST body, even after app code reads getRequest().body", async () => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const postRoutes: RoutesMap = {home: {path: "/", handler: "H", method: "POST"}};
+      const page = definePage(({getRequest}) => ({
+        getRouteDirective: async () => {
+          await new Response(getRequest().body).text(); // reads the stream to the end
+          return {kind: "ok"};
+        },
+        getElements: () => [<div>X</div>],
+      }));
+      const request = new Request("http://localhost/", {
+        method: "POST",
+        body: "a=1",
+        headers: {"Content-Type": "application/x-www-form-urlencoded"},
+      });
+      const body = await responseBodyAsString(await run(request, postRoutes, page));
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(findPipeValue(body, REQUEST_DATA_KEY)).toEqual({
+        method: "POST",
+        url: "http://localhost/",
+        body: {text: "a=1"},
+      });
     });
   });
 
