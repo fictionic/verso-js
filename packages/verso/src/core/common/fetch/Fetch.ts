@@ -82,6 +82,10 @@ async function fetch(rawUrl: string, rawInit: VersoFetchInit = {}, overrideSetti
     settings: interceptedSettings,
   } = interceptRequest(rawUrl, rawInit);
 
+  if (isPathRelativeUrl(interceptedUrl)) {
+    throw new Error(`Refusing to fetch against path-relative url '${interceptedUrl}'`);
+  }
+
   const interceptedInit: VersoFetchInit = _interceptedInit ?? {};
 
   const {
@@ -211,11 +215,19 @@ function resolveRelativeUrl(interceptedUrl: string): { resolvedUrl: string, useL
   // (the behavior should still be isomorphic, however)
   const resolvedUrl = new URL(interceptedUrl, origin).href;
   // determine if we should use loopback: server-side, relative url, only if setting is set
-  const useLoopback = globalThis.IS_SERVER && isRelativeUrl(interceptedUrl) && RLS().originSetting === 'loopback';
+  const useLoopback = globalThis.IS_SERVER && isRootRelativeUrl(interceptedUrl) && RLS().originSetting === 'loopback';
   return {
     resolvedUrl,
     useLoopback,
   };
+}
+
+// path-relative URLs can't work in Verso because the base path can't be known
+// until after resolution. if you need this, just use native fetch clientside.
+function isPathRelativeUrl(urlString: string): boolean {
+  const isAbsolute = URL.canParse(urlString, undefined); // can parse without a base origin
+  const isRootRelativeOrProtocolRelative = urlString.startsWith('/');
+  return !isAbsolute && !isRootRelativeOrProtocolRelative;
 }
 
 function resolveAbortSignal(interceptedInit: VersoFetchInit = {}): VersoFetchInit {
@@ -250,7 +262,7 @@ function getForwardedCookieHeaders(init: VersoFetchInit): Headers {
 }
 
 function isSameOrigin(urlString: string): boolean {
-  if (isRelativeUrl(urlString)) return true;
+  if (isRootRelativeUrl(urlString)) return true;
   const url = new URL(urlString, RLS().requestOrigin);
   if (url.origin === RLS().requestOrigin) return true;
   return false;
@@ -259,7 +271,8 @@ function isSameOrigin(urlString: string): boolean {
 // '.invalid' TLD is reserved; RFC 2606
 const SENTINEL_URL = 'http://verso.invalid';
 
-function isRelativeUrl(url: string): boolean {
+// root-relative, aka path-absolute
+function isRootRelativeUrl(url: string): boolean {
   // protocol-relative urls start with `//` but contain a host
   return url.startsWith('/') && new URL(url, SENTINEL_URL).origin === SENTINEL_URL;
 }

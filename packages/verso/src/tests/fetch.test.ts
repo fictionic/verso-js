@@ -63,6 +63,21 @@ const crossOriginSlashUrls = [
   '/\t/other.example.com/api',
 ];
 
+// native fetch resolves these against the page URL. verso has no use for that,
+// so it rejects them.
+const pathRelativeUrls = ['api/data', './api/data', '../api/data', '?q=1'];
+
+function describePathRelativeUrls(setup: () => void) {
+  describe('Path-relative URLs', () => {
+    testWithRLS.each(pathRelativeUrls)('%j is rejected; nativeFetch is not called', async (url) => {
+      mockFetch.mockResolvedValue(new Response('ok', { headers: { 'Content-Type': 'text/plain' } }));
+      setup();
+      await expect(Fetch.fetch(url)).rejects.toThrow(url);
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+  });
+}
+
 describe('Fetch orchestration', () => {
   serverSide(() => {
     describe('Server-side request orchestration', () => {
@@ -165,6 +180,8 @@ describe('Fetch orchestration', () => {
         expect(nativeFetchRequest().url).toBe('https://other.example.com/api');
       });
     });
+
+    describePathRelativeUrls(() => initServer({ cookies: true }));
 
     describe('Interceptors', () => {
       testWithRLS('interceptor rewrites the URL: nativeFetch gets the rewritten URL, cache key stays the original', async () => {
@@ -438,5 +455,7 @@ describe('Fetch orchestration', () => {
         expect(unhandled).toEqual([]);
       });
     });
+
+    describePathRelativeUrls(() => Fetch.clientInit());
   });
 });
