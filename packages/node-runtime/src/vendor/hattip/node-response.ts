@@ -6,6 +6,9 @@
 //   - rawBodySymbol import + branch
 // - Renamed:
 //   - sendResponse -> sendWebResponse
+// - Fixed:
+//   - trigger `failure` instead of `reject` on 'error', so the listener
+//     is properly removed (upstream leaks one listener per drain wait)
 //
 // MIT (c) Fatih Aygün -- see ./LICENSE.
 
@@ -143,7 +146,7 @@ async function writeAndAwait(
 			}
 
 			res.once("drain", success);
-			res.once("error", reject);
+			res.once("error", failure);
 			signal.addEventListener("abort", success);
 		});
 	}

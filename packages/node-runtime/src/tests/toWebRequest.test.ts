@@ -1,44 +1,7 @@
-import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
-import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { toWebRequest } from '../vendor/hattip/node-request';
-
-type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
-
-type Listening = {
-  url: string;
-  // settles when the handler finishes, and rejects with its error
-  handled: Promise<void>;
-};
-
-const servers: http.Server[] = [];
-
-afterEach(async () => {
-  for (const server of servers.splice(0)) {
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
-// starts a server for one request. the handler's expects fail the test through `handled`.
-async function listen(handler: Handler): Promise<Listening> {
-  const { promise: handled, resolve, reject } = Promise.withResolvers<void>();
-  const server = http.createServer(async (req, res) => {
-    try {
-      await handler(req, res);
-      resolve();
-    } catch (err) {
-      reject(err);
-    } finally {
-      if (!res.writableEnded && !res.destroyed) res.end();
-    }
-  });
-  servers.push(server);
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const { port } = server.address() as AddressInfo;
-  return { url: `http://127.0.0.1:${port}/`, handled };
-}
+import { listen } from './util/listen';
 
 function untilAborted(signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
