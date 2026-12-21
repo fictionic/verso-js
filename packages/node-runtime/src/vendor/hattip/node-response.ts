@@ -1,9 +1,13 @@
 // Vendored from @hattip/adapter-node@0.0.49 (src/response.ts).
 // Upstream: github.com/hattipjs/hattip @ 15aa5ae4d
-// Stripped: Deno detection + Headers.prototype.set monkey-patch, rawBodySymbol
-//           import + branch.
-// Renamed: sendResponse → sendWebResponse.
-// MIT © Fatih Aygün — see ./LICENSE.
+// Local changes:
+// - Removed:
+//   - Deno detection + Headers.prototype.set monkey-patch
+//   - rawBodySymbol import + branch
+// - Renamed:
+//   - sendResponse -> sendWebResponse
+//
+// MIT (c) Fatih Aygün -- see ./LICENSE.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 
