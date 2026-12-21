@@ -7,13 +7,13 @@ export type StaticCacheOptions = {
 };
 
 export type StaticFileServer = {
-  tryServeStatic: (req: Request) => Promise<Response | null>;
+  tryServeStatic: (req: Request) => Response | null;
 };
 
-export async function createStaticFileServer(rootDir: string, opts: StaticCacheOptions): Promise<StaticFileServer> {
-  const staticFileLoader = await createFileLoader(rootDir);
+export function createStaticFileServer(rootDir: string, opts: StaticCacheOptions): StaticFileServer {
+  const staticFileLoader = createFileLoader(rootDir);
   return {
-    tryServeStatic: async (req: Request) => {
+    tryServeStatic: (req: Request) => {
       if (req.method === 'GET' || req.method === 'HEAD') {
         const { pathname: rawPathname } = new URL(req.url);
         const pathname = decodeURIComponent(rawPathname);

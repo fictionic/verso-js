@@ -10,7 +10,7 @@ export interface FileLoader {
   loadFile: (pathname: string) => LoadedFile | null;
 }
 
-export async function createFileLoader(rootDir: string): Promise<FileLoader> {
+export function createFileLoader(rootDir: string): FileLoader {
   const filesMap: Map<string, BunFile> = new Map();
   const glob = new Bun.Glob('**/*');
   const paths = glob.scanSync({ cwd: rootDir });

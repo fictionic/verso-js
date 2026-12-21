@@ -61,7 +61,7 @@ async function createVersoBunHandler(runDir: string, paths: BuildPaths, staticCa
 
   const { importDefault } = makeImporter(runDir);
 
-  const bundleLoader = await createFileLoader(path.join(runDir, clientBundleDirBasename));
+  const bundleLoader = createFileLoader(path.join(runDir, clientBundleDirBasename));
 
   const createServer = await importDefault<ServerFactory>(serverEntryBasename);
   const versoServer = createServer({
@@ -75,10 +75,10 @@ async function createVersoBunHandler(runDir: string, paths: BuildPaths, staticCa
 
   const { staticDirBasename } = paths;
   const rootDir = path.join(runDir, staticDirBasename);
-  const staticFileServer = await createStaticFileServer(rootDir, staticCacheOpts);
+  const staticFileServer = createStaticFileServer(rootDir, staticCacheOpts);
 
   return async (req: Request) => {
-    const staticRes = await staticFileServer.tryServeStatic(req);
+    const staticRes = staticFileServer.tryServeStatic(req);
     if (staticRes) return staticRes;
     return await versoServer.serve(req);
   };
