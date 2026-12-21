@@ -23,12 +23,12 @@ import { createJiti, type Jiti } from 'jiti';
 import type { MiddlewareDefinition } from '../core/common/handler/Middleware';
 import type {RequestHandler} from '../vendor/hattip/compose';
 import type {ComposeServer} from '../core/server/composeServer';
-import {cpSync, existsSync, rmSync} from 'node:fs';
 import { toNodeRequestHandler, createVersoNodeHandler } from "@verso-js/node-runtime";
 import { node } from "@verso-js/adapter-node";
 import type {BuildAdapter, ClientManifest} from '@verso-js/contract';
 import {makeAsyncScript} from './ViteBundleLoader';
 import type {DevServerStuff} from '../entries/dev';
+import {writeStaticDir} from './staticDir';
 
 const VERSO_CONFIG_FILE_NAME = 'verso.config.ts';
 
@@ -341,16 +341,8 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
       async closeBundle(error) {
         if (error) return;
         if (this.environment.name !== 'client') return;
-        if (resolvedPublicDir) {
-          const src = path.resolve(resolvedRootDir!, resolvedPublicDir);
-          const dest = path.resolve(resolvedSharedOutDir!, BUILT_STATIC_DIRNAME);
-          if (!existsSync(src)) {
-            console.warn(`[verso] publicDir does not exist! ${resolvedPublicDir}`);
-            return;
-          }
-          rmSync(dest, { recursive: true, force: true });
-          cpSync(src, dest, { recursive: true });
-        }
+        const staticDir = path.resolve(resolvedSharedOutDir!, BUILT_STATIC_DIRNAME);
+        writeStaticDir(resolvedPublicDir, staticDir);
       },
     },
 

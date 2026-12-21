@@ -11,6 +11,7 @@ export type StaticFileServer = {
 };
 
 export function createStaticFileServer(rootDir: string, opts: StaticCacheOptions): StaticFileServer {
+  // the static dir is always present, guaranteed by the verso build.
   const staticFileLoader = createFileLoader(rootDir);
   return {
     tryServeStatic: (req: Request) => {

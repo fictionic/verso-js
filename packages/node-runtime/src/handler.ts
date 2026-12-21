@@ -1,4 +1,3 @@
-import {existsSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import path from "node:path";
 import {readFile} from "node:fs/promises";
@@ -38,14 +37,10 @@ export async function createVersoNodeHandler({ runDir, paths, sirvOpts, allowLoo
   // serve built static assets at the node edge (real req/res, no web-Request
   // roundtrip), falling through to verso on a miss. sirv already speaks the
   // (req, res, next) contract, so verso is just its `next`. the static dir is
-  // absent when the app has no publicDir.
+  // always present, guaranteed by the verso build.
   const staticDir = path.join(runDir, paths.staticDirBasename);
   const filledSirvOpts = Object.assign({}, DEFAULT_SIRV_OPTIONS, sirvOpts);
-  const handleStatic = existsSync(staticDir) ? sirv(staticDir, filledSirvOpts) : null;
-
-  if (!handleStatic) {
-    return handleVerso;
-  }
+  const handleStatic = sirv(staticDir, filledSirvOpts);
 
   return (req, res) => {
     handleStatic(req, res, () => handleVerso(req, res));
