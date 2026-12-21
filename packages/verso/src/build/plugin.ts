@@ -142,6 +142,7 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
               },
               build: {
                 manifest: true,
+                copyPublicDir: false,
                 rolldownOptions: {
                   input: CLIENT_ENTRY_VIRTUAL_ID,
                   output: {
@@ -168,6 +169,7 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
               },
               build: {
                 manifest: false,
+                copyPublicDir: false,
                 rolldownOptions: {
                   input: SERVER_ENTRY_VIRTUAL_ID,
                   output: {
