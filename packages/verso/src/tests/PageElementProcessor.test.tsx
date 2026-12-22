@@ -174,9 +174,8 @@ describe('PageElementProcessor', () => {
   });
 
   test('later roots resolving during the fold await: fold runs once and tokens are consumed in document order', async () => {
-    // Regression guard: if the fold is marked PROCESSED before its await, or if
-    // walk() is reentrant, the walks started by the root resolutions consume
-    // the trailing tokens before 'CO'.
+    // NOTE: this is a regression test for the old event-driven processor impl,
+    // so it might not be super important anymore
     const d0 = Promise.withResolvers<void>();
     const d1 = Promise.withResolvers<void>();
     const foldDfd = Promise.withResolvers<void>();
