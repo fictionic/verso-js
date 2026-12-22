@@ -9,6 +9,9 @@
 // - Fixed:
 //   - trigger `failure` instead of `reject` on 'error', so the listener
 //     is properly removed (upstream leaks one listener per drain wait)
+//   - send the head and the buffered chunks when the setImmediate window
+//     closes, not when the next chunk arrives (upstream holds them while the
+//     stream waits, which delays the first byte of a streamed response)
 //
 // MIT (c) Fatih Aygün -- see ./LICENSE.
 
@@ -45,51 +48,47 @@ export async function sendWebResponse(
 		return;
 	}
 
-	let setImmediateFired = false;
-	setImmediate(() => {
-		setImmediateFired = true;
-	});
-
 	const chunks: Uint8Array[] = [];
 	let bufferWritten = false;
-	// @ts-expect-error -- bogus error: lib.dom.d.ts's ReadableStream doesn't declare [Symbol.asyncIterator], but undici (Node's actual ReadableStream impl) supports async iteration.
-	for await (const chunk of body) {
-		if (signal.aborted) {
-			body.cancel().catch(() => {});
-			return;
-		}
-		if (setImmediateFired) {
-			if (!bufferWritten) {
-				writeHead(fetchResponse, res, req);
-				for (const chunk of chunks) {
-					await writeAndAwait(chunk, res, signal);
-					if (signal.aborted) {
-						body.cancel().catch(() => {});
-						return;
-					}
-				}
+	let bodyEnded = false;
 
-				bufferWritten = true;
-			}
+	setImmediate(() => {
+		if (bodyEnded) return;
+		writeHead(fetchResponse, res, req);
+		for (const chunk of chunks) res.write(chunk);
+		chunks.length = 0;
+		bufferWritten = true;
+	});
 
-			await writeAndAwait(chunk, res, signal);
+	try {
+		// @ts-expect-error -- bogus error: lib.dom.d.ts's ReadableStream doesn't declare [Symbol.asyncIterator], but undici (Node's actual ReadableStream impl) supports async iteration.
+		for await (const chunk of body) {
 			if (signal.aborted) {
 				body.cancel().catch(() => {});
 				return;
 			}
-		} else {
-			chunks.push(chunk);
+			if (bufferWritten) {
+				await writeAndAwait(chunk, res, signal);
+				if (signal.aborted) {
+					body.cancel().catch(() => {});
+					return;
+				}
+			} else {
+				chunks.push(chunk);
+			}
 		}
+	} finally {
+		bodyEnded = true;
 	}
 
 	if (signal.aborted) return;
 
-	if (setImmediateFired) {
+	if (bufferWritten) {
 		res.end();
 		return;
 	}
 
-	// We were able to read the whole body. Write at once.
+	// We were able to read the whole body before setImmediate. Write at once.
 	const buffer = Buffer.concat(chunks);
 
 	if (!hasContentLength) {
