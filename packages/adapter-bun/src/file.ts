@@ -10,11 +10,28 @@ export interface FileLoader {
   loadFile: (pathname: string) => LoadedFile | null;
 }
 
-export function createFileLoader(rootDir: string): FileLoader {
+export type PathFilter = (p: string) => boolean;
+
+export type FilterOpts = {
+  /**
+   * Whether dotfiles are scanned from the filesystem at all.
+   * Default false.
+   */
+  scanDotfiles?: boolean;
+  /**
+   * Function that indicates whether a scanned file path should be loadable.
+   * Default: all paths are allowed.
+   */
+  pathFilter?: PathFilter;
+};
+
+export function createFileLoader(rootDir: string, filterOpts?: FilterOpts): FileLoader {
   const filesMap: Map<string, BunFile> = new Map();
   const glob = new Bun.Glob('**/*');
-  const paths = glob.scanSync({ cwd: rootDir });
+  const { scanDotfiles, pathFilter } = filterOpts ?? {};
+  const paths = glob.scanSync({ cwd: rootDir, dot: scanDotfiles ?? false });
   for (const p of paths) {
+    if (pathFilter && !pathFilter(p)) continue;
     filesMap.set(p, Bun.file(path.join(rootDir, p)));
   }
   return {

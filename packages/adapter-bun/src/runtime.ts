@@ -75,6 +75,7 @@ async function createVersoBunHandler(runDir: string, paths: BuildPaths, staticCa
 
   const { staticDirBasename } = paths;
   const rootDir = path.join(runDir, staticDirBasename);
+
   const staticFileServer = createStaticFileServer(rootDir, staticCacheOpts);
 
   return async (req: Request) => {
