@@ -72,6 +72,9 @@
     "packages/playwright": {
       "name": "@verso-js/playwright",
       "version": "0.0.0",
+      "devDependencies": {
+        "@playwright/test": "^1.58.2",
+      },
       "peerDependencies": {
         "@playwright/test": ">=1.0.0",
         "@verso-js/verso": "workspace:*",
