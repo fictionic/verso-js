@@ -193,6 +193,7 @@
         "@verso-js/node-runtime": "workspace:*",
         "cookie": "^1.1.1",
         "jiti": "^2.6.1",
+        "mrmime": "^2",
         "path-to-regexp": "^8.3.0",
         "sirv": "^3",
       },

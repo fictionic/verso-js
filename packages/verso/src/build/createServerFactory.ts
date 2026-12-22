@@ -8,6 +8,7 @@ import {CLIENT_BUNDLE_URL_PREFIX, clientAssetUrlToPath} from "./paths";
 import type {RequestHandler} from "../vendor/hattip/compose";
 import {composeServer} from "../core/server/composeServer";
 import type {Server, ServerFactory, ServerRuntime} from "@verso-js/contract";
+import {lookup as lookupMimeType} from 'mrmime';
 
 type CreateServerFactoryOpts = {
   routes: RoutesMap,
@@ -54,7 +55,7 @@ export function createServerFactory({
         const basename = clientAssetUrlToPath(ctx.url.pathname);
         const contents = await loadBundle(basename);
         if (!contents) return notFound();
-        const contentType = basename.endsWith('.css') ? 'text/css' : 'application/javascript'; // TODO: nonstandard css extensions, like LESS and SASS?
+        const contentType = lookupMimeType(basename) ?? 'application/octet-stream';
         // @ts-expect-error -- bogus error: lib.dom.d.ts defines BufferSource as ArrayBufferView<ArrayBuffer>, but undici (Node's actual Response impl) accepts ArrayBufferLike
         return new Response(contents, {
           headers: {

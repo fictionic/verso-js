@@ -80,6 +80,7 @@
     "cookie": "^1.1.1",
     "jiti": "^2.6.1",
     "path-to-regexp": "^8.3.0",
-    "sirv": "^3"
+    "sirv": "^3",
+    "mrmime": "^2"
   }
 }
