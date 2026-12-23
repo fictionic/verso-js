@@ -23,7 +23,20 @@ export function stopClientRLS(): void {
   clientStore = null;
 }
 
+/**
+ * Returns a Request-Local Storage getter: a function, idiomatically called
+ * `RLS`, that returns a namespace object scoped to the current module _and_ the
+ * current Verso request. Each new Verso request will get a fresh namespace.
+ *
+ * Must only be called at module scope.
+ *
+ * Example:
+ * ```
+ * const RLS = getRLS<{ foo: string }>();
+ * ```
+ */
 export function getRLS<T extends Record<string | symbol, any>>(): () => T {
+  // TODO: prevent calling from within a request?
   const moduleKey = Symbol();
   const RLS = () => {
     let store: ModuleNamespaces | null = null;
