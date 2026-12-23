@@ -20,9 +20,14 @@ function fillSettings(primary: FetchRequestSettings | undefined, overrides: Fetc
   return Object.assign({}, DEFAULT_SETTINGS, primary, overrides);
 }
 
+// the browser sends these headers on every fetch(), to every origin.
+// forward them from the page request, so that server-side responses are isomorphic.
+const FORWARDED_REQUEST_HEADERS = ['Accept-Language', 'User-Agent'];
+
 const RLS = getRLS<{
   clientCache?: FetchClientCache;
   serverCache?: FetchServerCache;
+  forwardedRequestHeaders?: Headers;
   requestOrigin?: string;
   originSetting?: FetchOrigin;
   handleLoopbackRequest?: Serve;
@@ -48,6 +53,12 @@ function serverInit(
   serverSettings: ServerSettings,
 ) {
   RLS().serverCache = new FetchServerCache();
+  const forwardedRequestHeaders = new Headers();
+  for (const name of FORWARDED_REQUEST_HEADERS) {
+    const value = nativeRequest.headers.get(name);
+    if (value !== null) forwardedRequestHeaders.set(name, value);
+  }
+  RLS().forwardedRequestHeaders = forwardedRequestHeaders;
   RLS().requestOrigin = new URL(nativeRequest.url).origin;
   RLS().originSetting = serverSettings.fetchOrigin;
   RLS().handleLoopbackRequest = loopback;
@@ -101,7 +112,7 @@ async function fetch(rawUrl: string, rawInit: VersoFetchInit = {}, overrideSetti
 
   const resolvedInit = {
     ...interceptedInit,
-    ...resolveForwardedCookies(interceptedUrl, interceptedInit, forceForwardRequestCookies),
+    ...resolveForwardedHeaders(interceptedUrl, interceptedInit, forceForwardRequestCookies),
     ...resolveAbortSignal(interceptedInit),
   };
 
@@ -238,12 +249,17 @@ function resolveAbortSignal(interceptedInit: VersoFetchInit = {}): VersoFetchIni
   };
 }
 
-function resolveForwardedCookies(interceptedUrl: string, interceptedInit: VersoFetchInit, forceForwardRequestCookies?: boolean): VersoFetchInit {
+function resolveForwardedHeaders(interceptedUrl: string, interceptedInit: VersoFetchInit, forceForwardRequestCookies?: boolean): VersoFetchInit {
   if (!globalThis.IS_SERVER) return {};
-  if (!shouldForwardCookies(interceptedUrl, interceptedInit, forceForwardRequestCookies)) return {};
-  return {
-    headers: getForwardedCookieHeaders(interceptedInit),
-  };
+  const headers = new Headers(interceptedInit.headers);
+  if (shouldForwardCookies(interceptedUrl, interceptedInit, forceForwardRequestCookies)) {
+    headers.set('Cookie', ServerCookies.get()!.getRequestCookieHeader());
+  }
+  RLS().forwardedRequestHeaders!.forEach((value, name) => {
+    // like the browser, keep a value that the caller set
+    if (!headers.has(name)) headers.set(name, value);
+  });
+  return { headers };
 }
 
 function shouldForwardCookies(url: string, init: VersoFetchInit, forceForwardRequestCookies?: boolean): boolean {
@@ -253,12 +269,6 @@ function shouldForwardCookies(url: string, init: VersoFetchInit, forceForwardReq
     forceForwardRequestCookies ||
     isSameOrigin(url)
   );
-}
-
-function getForwardedCookieHeaders(init: VersoFetchInit): Headers {
-  const headers = new Headers(init.headers);
-  headers.set('Cookie', ServerCookies.get()!.getRequestCookieHeader());
-  return headers;
 }
 
 function isSameOrigin(urlString: string): boolean {

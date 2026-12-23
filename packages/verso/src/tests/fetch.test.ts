@@ -335,6 +335,53 @@ describe('Fetch orchestration', () => {
       });
     });
 
+    describe('Accept-Language and User-Agent forwarding', () => {
+      const withBrowserHeaders = new Request('https://app.example.com/', {
+        headers: { 'accept-language': 'fr-CA', 'user-agent': 'TestBrowser/1.0' },
+      });
+
+      testWithRLS.each(['/api/data', 'https://other.example.com/api'])('fetch to %j forwards both headers', async (url) => {
+        mockFetch.mockResolvedValue(jsonResponse());
+        initServer({ request: withBrowserHeaders, cookies: true });
+        await Fetch.fetch(url);
+        expect(nativeFetchRequest().headers.get('Accept-Language')).toBe('fr-CA');
+        expect(nativeFetchRequest().headers.get('User-Agent')).toBe('TestBrowser/1.0');
+      });
+
+      testWithRLS('credentials "omit" still forwards both headers', async () => {
+        mockFetch.mockResolvedValue(jsonResponse());
+        initServer({ request: withBrowserHeaders, cookies: true });
+        await Fetch.fetch('/api/data', { credentials: 'omit' });
+        expect(nativeFetchRequest().headers.get('Accept-Language')).toBe('fr-CA');
+        expect(nativeFetchRequest().headers.get('User-Agent')).toBe('TestBrowser/1.0');
+      });
+
+      testWithRLS('a header that the caller sets is kept', async () => {
+        mockFetch.mockResolvedValue(jsonResponse());
+        initServer({ request: withBrowserHeaders, cookies: true });
+        await Fetch.fetch('/api/data', { headers: { 'Accept-Language': 'de' } });
+        expect(nativeFetchRequest().headers.get('Accept-Language')).toBe('de');
+        expect(nativeFetchRequest().headers.get('User-Agent')).toBe('TestBrowser/1.0');
+      });
+
+      testWithRLS('a header that the page request does not have is not forwarded', async () => {
+        mockFetch.mockResolvedValue(jsonResponse());
+        initServer({ cookies: true });
+        await Fetch.fetch('/api/data');
+        expect(nativeFetchRequest().headers.get('Accept-Language')).toBeNull();
+        expect(nativeFetchRequest().headers.get('User-Agent')).toBeNull();
+      });
+
+      testWithRLS('loopback request gets both headers', async () => {
+        const loopback = loopbackStub();
+        initServer({ request: withBrowserHeaders, cookies: true, loopback, settings: { fetchOrigin: 'loopback' } });
+        await Fetch.fetch('/api/data');
+        const loopbackRequest = loopback.mock.calls[0]![0];
+        expect(loopbackRequest.headers.get('Accept-Language')).toBe('fr-CA');
+        expect(loopbackRequest.headers.get('User-Agent')).toBe('TestBrowser/1.0');
+      });
+    });
+
     describe('Content-type-driven caching decision', () => {
       async function fetchAndCheckCached(contentType: string | null): Promise<boolean> {
         const url = 'https://api.example.com/resource';
