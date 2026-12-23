@@ -28,6 +28,7 @@ const RLS = getRLS<{
   clientCache?: FetchClientCache;
   serverCache?: FetchServerCache;
   forwardedRequestHeaders?: Headers;
+  requestUrl?: string;
   requestOrigin?: string;
   originSetting?: FetchOrigin;
   handleLoopbackRequest?: Serve;
@@ -59,6 +60,7 @@ function serverInit(
     if (value !== null) forwardedRequestHeaders.set(name, value);
   }
   RLS().forwardedRequestHeaders = forwardedRequestHeaders;
+  RLS().requestUrl = nativeRequest.url;
   RLS().requestOrigin = new URL(nativeRequest.url).origin;
   RLS().originSetting = serverSettings.fetchOrigin;
   RLS().handleLoopbackRequest = loopback;
@@ -250,16 +252,47 @@ function resolveAbortSignal(interceptedInit: VersoFetchInit = {}): VersoFetchIni
 }
 
 function resolveForwardedHeaders(interceptedUrl: string, interceptedInit: VersoFetchInit, forceForwardRequestCookies?: boolean): VersoFetchInit {
+  // client-side, we let the browser handle setting the request headers.
   if (!globalThis.IS_SERVER) return {};
+  // server-side, we try our best to mimic the browser's behavior, for isomorphism.
   const headers = new Headers(interceptedInit.headers);
+  // first the Cookie header. have to be careful with this one bc security reasons!!
   if (shouldForwardCookies(interceptedUrl, interceptedInit, forceForwardRequestCookies)) {
     headers.set('Cookie', ServerCookies.get()!.getRequestCookieHeader());
   }
+  // then there are some headers that we always forward
   RLS().forwardedRequestHeaders!.forEach((value, name) => {
     // like the browser, keep a value that the caller set
     if (!headers.has(name)) headers.set(name, value);
   });
+  // finally Origin and Referer, which also have some security policies
+  setProvenanceHeaders(headers, interceptedUrl, interceptedInit);
   return { headers };
+}
+
+function setProvenanceHeaders(headers: Headers, interceptedUrl: string, interceptedInit: VersoFetchInit) {
+  const isSameOrigin = isSameOriginUrl(interceptedUrl);
+  const method = (interceptedInit.method ?? 'GET').toUpperCase();
+  if (!isSameOrigin || (method !== 'GET' && method !== 'HEAD')) {
+    headers.set('Origin', RLS().requestOrigin!);
+  } else {
+    headers.delete('Origin');
+  }
+  const referrer = getReferrer(interceptedUrl, isSameOrigin);
+  if (referrer !== null) {
+    headers.set('Referer', referrer);
+  } else {
+    headers.delete('Referer');
+  }
+}
+
+// the browser's default referrer policy: strict-origin-when-cross-origin
+function getReferrer(interceptedUrl: string, sameOrigin: boolean): string | null {
+  const pageUrl = new URL(RLS().requestUrl!);
+  if (sameOrigin) return pageUrl.href;
+  const targetUrl = new URL(interceptedUrl, pageUrl);
+  if (pageUrl.protocol === 'https:' && targetUrl.protocol !== 'https:') return null; // downgrade
+  return `${pageUrl.origin}/`;
 }
 
 function shouldForwardCookies(url: string, init: VersoFetchInit, forceForwardRequestCookies?: boolean): boolean {
@@ -267,11 +300,11 @@ function shouldForwardCookies(url: string, init: VersoFetchInit, forceForwardReq
   return (
     init?.credentials === 'include' ||
     forceForwardRequestCookies ||
-    isSameOrigin(url)
+    isSameOriginUrl(url)
   );
 }
 
-function isSameOrigin(urlString: string): boolean {
+function isSameOriginUrl(urlString: string): boolean {
   if (isRootRelativeUrl(urlString)) return true;
   const url = new URL(urlString, RLS().requestOrigin);
   if (url.origin === RLS().requestOrigin) return true;

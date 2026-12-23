@@ -382,6 +382,68 @@ describe('Fetch orchestration', () => {
       });
     });
 
+    describe('Origin and Referer', () => {
+      const pageRequest = new Request('https://app.example.com/page?q=1');
+
+      testWithRLS('same-origin GET: no Origin; Referer is the full page URL', async () => {
+        mockFetch.mockResolvedValue(jsonResponse());
+        initServer({ request: pageRequest, cookies: true });
+        await Fetch.fetch('/api/data');
+        expect(nativeFetchRequest().headers.get('Origin')).toBeNull();
+        expect(nativeFetchRequest().headers.get('Referer')).toBe('https://app.example.com/page?q=1');
+      });
+
+      testWithRLS('same-origin POST: Origin is the page origin', async () => {
+        mockFetch.mockResolvedValue(jsonResponse());
+        initServer({ request: pageRequest, cookies: true });
+        await Fetch.fetch('/api/data', { method: 'POST' });
+        expect(nativeFetchRequest().headers.get('Origin')).toBe('https://app.example.com');
+        expect(nativeFetchRequest().headers.get('Referer')).toBe('https://app.example.com/page?q=1');
+      });
+
+      testWithRLS('cross-origin GET: Origin is the page origin; Referer is the page origin only', async () => {
+        mockFetch.mockResolvedValue(jsonResponse());
+        initServer({ request: pageRequest, cookies: true });
+        await Fetch.fetch('https://other.example.com/api');
+        expect(nativeFetchRequest().headers.get('Origin')).toBe('https://app.example.com');
+        expect(nativeFetchRequest().headers.get('Referer')).toBe('https://app.example.com/');
+      });
+
+      testWithRLS('HTTPS page to an http: URL: Origin is set; no Referer', async () => {
+        mockFetch.mockResolvedValue(jsonResponse());
+        initServer({ request: pageRequest, cookies: true });
+        await Fetch.fetch('http://other.example.com/api');
+        expect(nativeFetchRequest().headers.get('Origin')).toBe('https://app.example.com');
+        expect(nativeFetchRequest().headers.get('Referer')).toBeNull();
+      });
+
+      testWithRLS('caller-set Origin and Referer are replaced', async () => {
+        mockFetch.mockResolvedValue(jsonResponse());
+        initServer({ request: pageRequest, cookies: true });
+        await Fetch.fetch('https://other.example.com/api', {
+          headers: { Origin: 'https://evil.example.com', Referer: 'https://evil.example.com/x' },
+        });
+        expect(nativeFetchRequest().headers.get('Origin')).toBe('https://app.example.com');
+        expect(nativeFetchRequest().headers.get('Referer')).toBe('https://app.example.com/');
+      });
+
+      testWithRLS('caller-set Origin is removed on a same-origin GET', async () => {
+        mockFetch.mockResolvedValue(jsonResponse());
+        initServer({ request: pageRequest, cookies: true });
+        await Fetch.fetch('/api/data', { headers: { Origin: 'https://evil.example.com' } });
+        expect(nativeFetchRequest().headers.get('Origin')).toBeNull();
+      });
+
+      testWithRLS('loopback request gets both headers', async () => {
+        const loopback = loopbackStub();
+        initServer({ request: pageRequest, cookies: true, loopback, settings: { fetchOrigin: 'loopback' } });
+        await Fetch.fetch('/api/data', { method: 'POST' });
+        const loopbackRequest = loopback.mock.calls[0]![0];
+        expect(loopbackRequest.headers.get('Origin')).toBe('https://app.example.com');
+        expect(loopbackRequest.headers.get('Referer')).toBe('https://app.example.com/page?q=1');
+      });
+    });
+
     describe('Content-type-driven caching decision', () => {
       async function fetchAndCheckCached(contentType: string | null): Promise<boolean> {
         const url = 'https://api.example.com/resource';
