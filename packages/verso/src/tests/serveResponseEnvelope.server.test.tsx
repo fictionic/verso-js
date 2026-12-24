@@ -18,7 +18,7 @@ afterEach(() => {
 
 describe("serveResponse envelope", () => {
   describe("Dispatch passthrough", () => {
-    test("URL matching no route -> hattip 404 fallback (body 'Not found')", async () => {
+    test("URL matching no route -> 404 fallback (body 'Not found')", async () => {
       const page = definePage(() => ({
         getRouteDirective: () => ({kind: "ok"}),
         getElements: () => [],

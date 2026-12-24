@@ -1,11 +1,11 @@
 import type {ServerSettings} from "../config";
-import type {RequestHandler} from "../../vendor/hattip/compose";
+import type {Composable} from "./composable";
 
 const FAILSAFE_TIMEOUT_MSG = 'Failsafe timeout';
 
-export function handleFailsafeTimeouts(settings: ServerSettings): RequestHandler {
+export function handleFailsafeTimeouts(settings: ServerSettings): Composable {
   const { failsafeTtfbDeadlineMs, failsafeResponseDeadlineMs } = settings;
-  return async (ctx) => {
+  return async (ctx, next) => {
     const req = ctx.request;
 
     const upstreamSignal = req.signal;
@@ -20,13 +20,13 @@ export function handleFailsafeTimeouts(settings: ServerSettings): RequestHandler
       upstreamSignal,
       failsafeResController.signal,
     ]);
-    ctx.request = new Request(req, {
+    const safeRequest = new Request(req, {
       signal: mergedSignal,
     });
 
     // prevent writing to the response stream if the upstream signal has aborted.
     // (the abort signal from upstream is tripped by verso runtime adapters when there's a client disconnect)
-    const guardedRes = ctx.next().then((res) => {
+    const guardedRes = next({ request: safeRequest }).then((res) => {
       if (!res.body) {
         clearTimeout(failsafeResponseDeadlineTimeout);
         return res;

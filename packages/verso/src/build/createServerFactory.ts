@@ -5,10 +5,10 @@ import {makeLinkStylesheet, type Script, type Stylesheet} from "../core/common/h
 import {createViteBundleLoader, makeAsyncScript} from "./ViteBundleLoader";
 import {Resolver, type GetRouteHandler} from "../core/common/resolver";
 import {CLIENT_BUNDLE_URL_PREFIX, clientAssetUrlToPath} from "./paths";
-import type {RequestHandler} from "../vendor/hattip/compose";
 import {composeServer} from "../core/server/composeServer";
 import type {Server, ServerFactory, ServerRuntime} from "@verso-js/contract";
 import {lookup as lookupMimeType} from 'mrmime';
+import type {Composable} from "../core/server/composable";
 
 type CreateServerFactoryOpts = {
   routes: RoutesMap,
@@ -50,9 +50,9 @@ export function createServerFactory({
 
     // then create the bundle serving endpoint
     const { loadBundle } = runtime;
-    const serveBundles: RequestHandler = async (ctx) => {
-      if (ctx.url.pathname.startsWith(CLIENT_BUNDLE_URL_PREFIX)) {
-        const basename = clientAssetUrlToPath(ctx.url.pathname);
+    const serveBundles: Composable = async ({ url }, next) => {
+      if (url.pathname.startsWith(CLIENT_BUNDLE_URL_PREFIX)) {
+        const basename = clientAssetUrlToPath(url.pathname);
         const contents = await loadBundle(basename);
         if (!contents) return notFound();
         const contentType = lookupMimeType(basename) ?? 'application/octet-stream';
@@ -64,6 +64,7 @@ export function createServerFactory({
           },
         });
       }
+      return next();
     }
 
     // allow serving from localhost in the preview server

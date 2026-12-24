@@ -15,7 +15,7 @@ export async function dispatchHandler(handler: AnyStandardizedHandler): Promise<
       return handlePage(handler);
     case 'endpoint':
       // with an endpoint, we have to wait until the responsedata promise is
-      // resolved. if it rejects, that's a 500 (handled by hattip).
+      // resolved. if it rejects, that's a 500 (handled by composeServer).
       return await handleEndpoint(handler);
     default:
       exhaustive(handler);

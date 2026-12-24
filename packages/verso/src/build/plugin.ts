@@ -21,7 +21,6 @@ import { DEV_ROUTE_CSS_PATH } from '../core/common/constants';
 import { createEntrypointGenerator, type EntrypointGenerator } from './entrypoint';
 import { createJiti, type Jiti } from 'jiti';
 import type { MiddlewareDefinition } from '../core/common/handler/Middleware';
-import type {RequestHandler} from '../vendor/hattip/compose';
 import type {ComposeServer} from '../core/server/composeServer';
 import { toNodeRequestHandler, createVersoNodeHandler } from "@verso-js/node-runtime";
 import { node } from "@verso-js/adapter-node";
@@ -29,6 +28,7 @@ import type {BuildAdapter, ClientManifest} from '@verso-js/contract';
 import {makeAsyncScript} from './ViteBundleLoader';
 import type {DevServerStuff} from '../entries/dev';
 import {writeStaticDir} from './staticDir';
+import type {Composable} from '../core/server/composable';
 
 const VERSO_CONFIG_FILE_NAME = 'verso.config.ts';
 
@@ -399,14 +399,14 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
 
         const resolver = new Resolver(routes, getRouteHandler, globalMiddleware);
 
-        const serveClientStylesheets: RequestHandler = async (ctx) => {
+        const serveClientStylesheets: Composable = async ({ url }, next) => {
           // Dev-only endpoint: return the CSS stylesheet list for a route, so the
           // client can transition stylesheets during programmatic navigation the
           // same way it does in build mode (from the client manifest).
           // Note that this includes global stylesheets (those used in every route),
           // unlike in build mode, where those are tracked separately in the manfest.
-          if (ctx.url.pathname === DEV_ROUTE_CSS_PATH) {
-            const routeName = ctx.url.searchParams.get('route');
+          if (url.pathname === DEV_ROUTE_CSS_PATH) {
+            const routeName = url.searchParams.get('route');
             if (!routeName || !routes[routeName]) {
               return new Response(null, { status: 404 });
             }
@@ -418,6 +418,7 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
               },
             });
           }
+          return next();
         };
 
         const serverSettings = fillServerSettings(versoConfig.server);

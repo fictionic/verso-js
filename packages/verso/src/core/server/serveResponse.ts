@@ -6,8 +6,8 @@ import type {Resolver} from "../common/resolver";
 import {dispatchHandler} from "./dispatchHandler";
 import {getServerStash} from "./stash";
 import {initAbort} from "../common/abort";
-import type {RequestHandler} from "../../vendor/hattip/compose";
 import {exhaustive} from "../../util/invariant";
+import type {Composable} from "./composable";
 
 type Opts = {
   resolver: Resolver,
@@ -21,10 +21,8 @@ export function serveResponse({
   manifest,
   loopback,
   settings,
-}: Opts): RequestHandler {
-  return async (ctx) => {
-    const req = ctx.request;
-
+}: Opts): Composable {
+  return async ({ request: req }, next) => {
     initAbort(req.signal);
 
     getServerStash().request = req;
@@ -46,7 +44,7 @@ export function serveResponse({
 
     switch (resolution.kind) {
       case 'not-found':
-        return; // passthrough to fallback hattip 404 handler
+        return next(); // passthrough to fallback 404 handler
       case 'error':
         throw new Error('resolution error');
       case 'response':

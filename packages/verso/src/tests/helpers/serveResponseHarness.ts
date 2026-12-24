@@ -1,8 +1,8 @@
 import vm from "node:vm";
 import {JSDOM} from "jsdom";
 import {VERSO_PIPE_NAME} from "../../core/common/VersoPipe";
-import {compose} from "../../vendor/hattip/compose";
-import type {AdapterRequestContext} from "../../vendor/hattip/core";
+import {compose} from "../../core/server/composable";
+import {fallbackToNotFound, handleUnexpectedError} from "../../core/server/composeServer";
 import {serveResponse} from "../../core/server/serveResponse";
 import {Resolver} from "../../core/common/resolver";
 import {runWithServerRLS} from "../../core/common/RequestLocalStorage";
@@ -47,24 +47,20 @@ export function run(
   const settings = fillServerSettings({allowedHosts: ["localhost"], ...opts.settings});
 
   const composed = compose(
-    serveResponse({
-      resolver,
-      manifest: opts.manifest ?? null, // null is the dev value
-      loopback: opts.loopback ?? throwingLoopback,
-      settings,
-    }),
+    [
+      handleUnexpectedError,
+      serveResponse({
+        resolver,
+        manifest: opts.manifest ?? null, // null is the dev value
+        loopback: opts.loopback ?? throwingLoopback,
+        settings,
+      }),
+    ],
+    fallbackToNotFound,
   );
 
   return runWithServerRLS(async () => {
-    const ctx: AdapterRequestContext = {
-      request,
-      ip: "",
-      platform: {},
-      env: () => undefined,
-      passThrough: () => {},
-      waitUntil: () => {},
-    };
-    return composed(ctx);
+    return await composed(request, {ip: null});
   });
 }
 

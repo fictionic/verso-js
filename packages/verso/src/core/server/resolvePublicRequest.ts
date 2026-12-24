@@ -1,14 +1,11 @@
 import type {ServerSettings} from "../config";
-import type {RequestContext, RequestHandler} from "../../vendor/hattip/compose";
+import type {Composable} from "./composable";
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
 
-export function resolvePublicRequest(settings: ServerSettings, allowLoopbackHosts = false): RequestHandler {
+export function resolvePublicRequest(settings: ServerSettings, allowLoopbackHosts = false): Composable {
   const normalizedAllowedHosts = settings.allowedHosts.map((h) => h.toLowerCase());
-  return (ctx: RequestContext) => {
-    const rawReq = ctx.request;
-    const rawUrl = ctx.url;
-
+  return ({ request: rawReq, url: rawUrl }, next) => {
     // X-Forwarded-* can be a comma-separated chain ("client, proxy1, proxy2");
     // the value from the originating client's is the first entry.
     const forwardedProtocols = rawReq.headers.get('x-forwarded-proto');
@@ -34,8 +31,10 @@ export function resolvePublicRequest(settings: ServerSettings, allowLoopbackHost
     }
 
     const publicUrl = new URL(rawUrl.pathname + rawUrl.search, `${protocol}//${host}`);
-    ctx.url = publicUrl;
-    ctx.request = new Request(publicUrl, rawReq); // passing Request as init copies method/headers/body/signal/duplex
+    const resolvedRequest = new Request(publicUrl, rawReq); // passing Request as init copies method/headers/body/signal/duplex
+    return next({
+      request: resolvedRequest,
+    });
   };
 }
 

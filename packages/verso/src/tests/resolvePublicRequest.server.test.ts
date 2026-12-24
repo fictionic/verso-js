@@ -1,33 +1,24 @@
 import { describe, expect, test } from 'vitest';
 import { resolvePublicRequest } from '../core/server/resolvePublicRequest';
-import type { RequestContext } from '../vendor/hattip/compose';
+import type { ComposableCtx, Next } from '../core/server/composable';
 import { fillServerSettings, type ServerSettings } from '../core/config';
 
 function settings(overrides: Partial<ServerSettings> = {}): ServerSettings {
   return fillServerSettings(overrides);
 }
 
-function makeCtx(request: Request): RequestContext {
-  return {
-    request,
-    url: new URL(request.url),
-    method: request.method,
-    ip: '',
-    platform: {},
-    locals: {},
-    env: () => undefined,
-    passThrough: () => {},
-    waitUntil: () => {},
-    next: () => Promise.resolve(new Response()),
-    handleError: () => new Response('error', { status: 500 }),
-  };
-}
-
+// an accepted request goes to next(), so there is no response.
+// a rejected request keeps the original request.
 async function run(setts: ServerSettings, request: Request, allowLoopbackHosts = false): Promise<{ request: Request; response: Response | undefined }> {
-  const ctx = makeCtx(request);
-  const result = await resolvePublicRequest(setts, allowLoopbackHosts)(ctx);
-  const response = result instanceof Response ? result : undefined;
-  return { request: ctx.request, response };
+  let downstreamRequest: Request | undefined;
+  const next: Next = (overrides) => {
+    downstreamRequest = overrides?.request ?? request;
+    return Promise.resolve(new Response());
+  };
+  const ctx: ComposableCtx = { request, url: new URL(request.url), ip: null };
+  const response = await resolvePublicRequest(setts, allowLoopbackHosts)(ctx, next);
+  if (downstreamRequest) return { request: downstreamRequest, response: undefined };
+  return { request, response };
 }
 
 // a rejected request keeps its url, so tests that expect the host to be

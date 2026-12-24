@@ -1,26 +1,19 @@
-import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { handleFailsafeTimeouts } from '../core/server/failsafe';
 import type { ServerSettings } from '../core/config';
-import type { RequestContext } from '../vendor/hattip/compose';
+import type { ComposableCtx, Next } from '../core/server/composable';
 
 function makeRequest(signal?: AbortSignal): Request {
   return new Request('http://localhost/', signal ? { signal } : {});
 }
 
-function makeCtx(request: Request, next: () => Promise<Response>): RequestContext {
-  return {
-    request,
-    next,
-    ip: '127.0.0.1',
-    platform: undefined,
-    env: () => undefined,
-    passThrough: () => {},
-    waitUntil: () => {},
-    url: new URL('http://localhost/'),
-    method: 'GET',
-    locals: {},
-    handleError: () => new Response('error', { status: 500 }),
-  };
+function makeCtx(request: Request): ComposableCtx {
+  return { request, url: new URL(request.url), ip: '127.0.0.1' };
+}
+
+// the signal of the request that the handler passes to next()
+function downstreamSignal(next: Mock<Next>): AbortSignal {
+  return next.mock.calls[0]![0]!.request!.signal;
 }
 
 function makeSettings(ttfb: number, response: number): ServerSettings {
@@ -39,11 +32,11 @@ describe('handleFailsafeTimeouts', () => {
 
   describe('TTFB deadline', () => {
     test('returns the next() response when it resolves before the TTFB deadline', async () => {
-      const next = vi.fn().mockResolvedValue(new Response('ok'));
+      const next = vi.fn<Next>().mockResolvedValue(new Response('ok'));
       const handler = handleFailsafeTimeouts(makeSettings(1000, 5000));
-      const ctx = makeCtx(makeRequest(), next);
+      const ctx = makeCtx(makeRequest());
 
-      const resultPromise = handler(ctx) as Promise<Response>;
+      const resultPromise = handler(ctx, next) as Promise<Response>;
       await vi.advanceTimersByTimeAsync(100); // well before 1000ms deadline
       const result = await resultPromise;
 
@@ -51,11 +44,11 @@ describe('handleFailsafeTimeouts', () => {
     });
 
     test('returns a 504 "Failsafe timeout" when next() is pending past the TTFB deadline', async () => {
-      const next = vi.fn().mockReturnValue(new Promise<Response>(() => {})); // never resolves
+      const next = vi.fn<Next>().mockReturnValue(new Promise<Response>(() => {})); // never resolves
       const handler = handleFailsafeTimeouts(makeSettings(500, 5000));
-      const ctx = makeCtx(makeRequest(), next);
+      const ctx = makeCtx(makeRequest());
 
-      const resultPromise = handler(ctx) as Promise<Response>;
+      const resultPromise = handler(ctx, next) as Promise<Response>;
       await vi.advanceTimersByTimeAsync(501);
       const result = await resultPromise;
 
@@ -64,24 +57,24 @@ describe('handleFailsafeTimeouts', () => {
     });
 
     test('a TTFB timeout aborts the merged signal downstream receives', async () => {
-      const next = vi.fn().mockReturnValue(new Promise<Response>(() => {})); // never resolves
+      const next = vi.fn<Next>().mockReturnValue(new Promise<Response>(() => {})); // never resolves
       const handler = handleFailsafeTimeouts(makeSettings(500, 5000));
-      const ctx = makeCtx(makeRequest(), next);
+      const ctx = makeCtx(makeRequest());
 
-      const resultPromise = handler(ctx) as Promise<Response>;
+      const resultPromise = handler(ctx, next) as Promise<Response>;
       await vi.advanceTimersByTimeAsync(501);
       expect((await resultPromise).status).toBe(504);
-      expect(ctx.request.signal.aborted).toBe(true);
+      expect(downstreamSignal(next).aborted).toBe(true);
     });
 
     test('a fast response clears the TTFB timer', async () => {
       // no body, so the response deadline timer is cleared too. only the TTFB
       // timer can be left.
-      const next = vi.fn().mockResolvedValue(new Response(null));
+      const next = vi.fn<Next>().mockResolvedValue(new Response(null));
       const handler = handleFailsafeTimeouts(makeSettings(500, 5000));
-      const ctx = makeCtx(makeRequest(), next);
+      const ctx = makeCtx(makeRequest());
 
-      const result = await (handler(ctx) as Promise<Response>);
+      const result = await (handler(ctx, next) as Promise<Response>);
 
       expect(result.status).toBe(200);
       expect(vi.getTimerCount()).toBe(0);
@@ -89,30 +82,30 @@ describe('handleFailsafeTimeouts', () => {
   });
 
   describe('Signal merging', () => {
-    test('ctx.request.signal is a different signal than the original after calling the handler', () => {
+    test('the request passed to next() has a different signal than the original', () => {
       const upstream = new AbortController();
       const request = makeRequest(upstream.signal);
       const originalSignal = request.signal;
-      const next = vi.fn().mockResolvedValue(new Response('ok'));
+      const next = vi.fn<Next>().mockResolvedValue(new Response('ok'));
       const handler = handleFailsafeTimeouts(makeSettings(5000, 5000));
-      const ctx = makeCtx(request, next);
+      const ctx = makeCtx(request);
 
-      // async fn runs sync code before its first await, so ctx.request is updated
+      // async fn runs sync code before its first await, so next() is called
       // synchronously before handler() returns its Promise
-      void (handler(ctx) as Promise<Response>);
+      void (handler(ctx, next) as Promise<Response>);
 
-      expect(ctx.request.signal).not.toBe(originalSignal);
+      expect(downstreamSignal(next)).not.toBe(originalSignal);
     });
 
     test('aborting the upstream signal aborts the merged signal downstream receives', () => {
       const upstream = new AbortController();
       const request = makeRequest(upstream.signal);
-      const next = vi.fn().mockResolvedValue(new Response('ok'));
+      const next = vi.fn<Next>().mockResolvedValue(new Response('ok'));
       const handler = handleFailsafeTimeouts(makeSettings(5000, 5000));
-      const ctx = makeCtx(request, next);
+      const ctx = makeCtx(request);
 
-      void (handler(ctx) as Promise<Response>);
-      const mergedSignal = ctx.request.signal;
+      void (handler(ctx, next) as Promise<Response>);
+      const mergedSignal = downstreamSignal(next);
 
       expect(mergedSignal.aborted).toBe(false);
       upstream.abort();
@@ -126,11 +119,11 @@ describe('handleFailsafeTimeouts', () => {
       const encoder = new TextEncoder();
       let ctrl!: ReadableStreamDefaultController<Uint8Array>;
       const readable = new ReadableStream<Uint8Array>({ start(c) { ctrl = c; } });
-      const next = vi.fn().mockResolvedValue(new Response(readable, { status: 200 }));
+      const next = vi.fn<Next>().mockResolvedValue(new Response(readable, { status: 200 }));
       const handler = handleFailsafeTimeouts(makeSettings(5000, 1000));
-      const ctx = makeCtx(makeRequest(), next);
+      const ctx = makeCtx(makeRequest());
 
-      const result = await (handler(ctx) as Promise<Response>);
+      const result = await (handler(ctx, next) as Promise<Response>);
 
       ctrl.enqueue(encoder.encode('complete'));
       ctrl.close();
@@ -140,7 +133,7 @@ describe('handleFailsafeTimeouts', () => {
 
       // the timer was cleared on pipe completion
       await vi.advanceTimersByTimeAsync(2000);
-      expect(ctx.request.signal.aborted).toBe(false);
+      expect(downstreamSignal(next).aborted).toBe(false);
     });
 
     test('a body that stalls past the response deadline aborts the merged signal', async () => {
@@ -151,12 +144,12 @@ describe('handleFailsafeTimeouts', () => {
           // Never closes, so the body stalls
         },
       });
-      const next = vi.fn().mockResolvedValue(new Response(readable, { status: 200 }));
+      const next = vi.fn<Next>().mockResolvedValue(new Response(readable, { status: 200 }));
       const handler = handleFailsafeTimeouts(makeSettings(5000, 1000));
-      const ctx = makeCtx(makeRequest(), next);
+      const ctx = makeCtx(makeRequest());
 
-      const result = await (handler(ctx) as Promise<Response>);
-      const mergedSignal = ctx.request.signal;
+      const result = await (handler(ctx, next) as Promise<Response>);
+      const mergedSignal = downstreamSignal(next);
 
       const reader = result.body!.getReader();
       const { value } = await reader.read();
@@ -172,16 +165,16 @@ describe('handleFailsafeTimeouts', () => {
     });
 
     test('a response with no body clears the response deadline timer', async () => {
-      const next = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+      const next = vi.fn<Next>().mockResolvedValue(new Response(null, { status: 204 }));
       const handler = handleFailsafeTimeouts(makeSettings(5000, 1000));
-      const ctx = makeCtx(makeRequest(), next);
+      const ctx = makeCtx(makeRequest());
 
-      const result = await (handler(ctx) as Promise<Response>);
+      const result = await (handler(ctx, next) as Promise<Response>);
       expect(result.status).toBe(204);
 
       // timer was cleared because body was null
       await vi.advanceTimersByTimeAsync(2000);
-      expect(ctx.request.signal.aborted).toBe(false);
+      expect(downstreamSignal(next).aborted).toBe(false);
     });
   });
 
@@ -191,11 +184,11 @@ describe('handleFailsafeTimeouts', () => {
       const encoder = new TextEncoder();
       let ctrl!: ReadableStreamDefaultController<Uint8Array>;
       const readable = new ReadableStream<Uint8Array>({ start(c) { ctrl = c; } });
-      const next = vi.fn().mockResolvedValue(new Response(readable, { status: 200 }));
+      const next = vi.fn<Next>().mockResolvedValue(new Response(readable, { status: 200 }));
       const handler = handleFailsafeTimeouts(makeSettings(5000, 5000));
-      const ctx = makeCtx(makeRequest(upstream.signal), next);
+      const ctx = makeCtx(makeRequest(upstream.signal));
 
-      const resultPromise = handler(ctx) as Promise<Response>;
+      const resultPromise = handler(ctx, next) as Promise<Response>;
       // Handler promise resolves normally (does not reject from abort)
       const result = await resultPromise;
       await expect(resultPromise).resolves.toBeDefined();
