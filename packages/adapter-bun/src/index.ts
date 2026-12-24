@@ -36,7 +36,7 @@ await bootBun(runDir, paths, {
   port: Number(process.env.PORT) || 3000,
   hostname: process.env.HOST ?? '0.0.0.0',
   shutdownGraceMs: Number(process.env.SHUTDOWN_GRACE_MS ?? 5000),
-  staticCacheOpts: ${JSON.stringify(opts?.staticCacheOpts)},
+  staticCacheOpts: ${JSON.stringify(opts?.staticCacheOpts ?? {})},
 });
 `.trim(),
       );

@@ -52,7 +52,7 @@ export async function bootBun(runDir: string, paths: BuildPaths, opts: ServeOpti
   process.once('SIGTERM', shutdown);
 }
 
-async function createVersoBunHandler(runDir: string, paths: BuildPaths, staticCacheOpts: StaticCacheOptions): Promise<Serve> {
+export async function createVersoBunHandler(runDir: string, paths: BuildPaths, staticCacheOpts: StaticCacheOptions): Promise<Serve> {
   const {
     serverEntryBasename,
     clientManifestBasename,
