@@ -27,6 +27,11 @@ describe('toNodeRequestHandler', () => {
     expect(await res.text()).toBe('POST /path a=1');
   });
 
+  test('serve gets the socket address as the ip', async () => {
+    const res = await serveAndFetch((_req, info) => Promise.resolve(new Response(String(info.ip))));
+    expect(await res.text()).toBe('127.0.0.1');
+  });
+
   test('a serve that throws gives a 500, and is logged', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const res = await serveAndFetch(async () => {

@@ -201,6 +201,13 @@ describe('Fetch orchestration', () => {
         expect(mockFetch).not.toHaveBeenCalled();
       });
 
+      testWithRLS('a loopback request has a null ip', async () => {
+        const loopback = loopbackStub();
+        initServer({ settings: { fetchOrigin: 'loopback' }, loopback, cookies: true });
+        await Fetch.fetch('/api/data');
+        expect(loopback.mock.calls[0]![1]).toEqual({ ip: null });
+      });
+
       testWithRLS('without the loopback setting, a relative URL resolves against the request origin and hits nativeFetch', async () => {
         mockFetch.mockResolvedValue(new Response('ok', { headers: { 'Content-Type': 'text/plain' } }));
         const loopback = loopbackStub();

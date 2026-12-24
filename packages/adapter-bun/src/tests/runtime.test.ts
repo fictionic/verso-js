@@ -2,8 +2,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { BuildPaths, ClientManifest, Serve } from '@verso-js/contract';
-import { createVersoBunHandler } from '../runtime';
+import type { BuildPaths, ClientManifest } from '@verso-js/contract';
+import { createVersoBunHandler, type BunFetchHandler } from '../runtime';
 import type { StaticCacheOptions } from '../static';
 
 const PATHS: BuildPaths = {
@@ -20,6 +20,7 @@ const MANIFEST: ClientManifest = {
 
 // a fake built server entry. it answers:
 // - /runtime: what it got from the runtime
+// - /ip: the ip it got from the handler
 // - /bundle/<name>: the result of runtime.loadBundle(<name>)
 // - anything else: 'verso'
 const SERVER_ENTRY = `
@@ -28,6 +29,9 @@ export default (runtime) => ({
     const { pathname } = new URL(req.url);
     if (pathname === '/runtime') {
       return Response.json({ manifest: runtime.manifest, allowLoopbackHosts: runtime.allowLoopbackHosts ?? null });
+    }
+    if (pathname === '/ip') {
+      return new Response(String(info.ip));
     }
     if (pathname.startsWith('/bundle/')) {
       const bytes = await runtime.loadBundle(pathname.slice('/bundle/'.length));
@@ -58,8 +62,8 @@ afterAll(() => {
 
 type Got = { status: number; headers: Headers; text: string };
 
-// serves one request through a real Bun server
-async function get(handler: Serve, pathname: string): Promise<Got> {
+// serves one request through a real Bun server, so that requestIP works
+async function get(handler: BunFetchHandler, pathname: string): Promise<Got> {
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: handler });
   try {
     const res = await fetch(new URL(pathname, server.url));
@@ -72,7 +76,7 @@ async function get(handler: Serve, pathname: string): Promise<Got> {
 const CACHE_OPTS: StaticCacheOptions = { maxAge: 86400, etag: true };
 
 describe('createVersoBunHandler', () => {
-  let handler: Serve;
+  let handler: BunFetchHandler;
 
   beforeAll(async () => {
     handler = await createVersoBunHandler(runDir, PATHS, CACHE_OPTS);
@@ -110,6 +114,10 @@ describe('createVersoBunHandler', () => {
   test('the runtime gets the manifest', async () => {
     const got = JSON.parse((await get(handler, '/runtime')).text);
     expect(got).toEqual({ manifest: MANIFEST, allowLoopbackHosts: null });
+  });
+
+  test('serve gets the client address as the ip', async () => {
+    expect((await get(handler, '/ip')).text).toBe('127.0.0.1');
   });
 });
 

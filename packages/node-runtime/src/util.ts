@@ -15,7 +15,8 @@ export function toNodeRequestHandler(serve: Serve): NodeRequestHandler {
     try {
       // this correctly hooks up an abortsignal based on the http req/res
       const webReq = toWebRequest(nodeReq, nodeRes);
-      const webRes = await serve(webReq);
+      // undefined if the socket is already destroyed (e.g. the client disconnected)
+      const webRes = await serve(webReq, { ip: nodeReq.socket.remoteAddress ?? null });
       await sendWebResponse(nodeReq, nodeRes, webRes);
     } catch (err) {
       if (nodeRes.destroyed || nodeRes.writableEnded) {

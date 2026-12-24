@@ -28,8 +28,8 @@ export const composeServer: ComposeServer = ({
   let serve: Serve;
 
   // for loopback fetch() requests
-  const loopback: Serve = async (req) => {
-    return await serve(req);
+  const loopback: Serve = async (req, info) => {
+    return await serve(req, info);
   };
 
   const hattipHandler = compose(
@@ -48,10 +48,10 @@ export const composeServer: ComposeServer = ({
     serveResponse({ resolver, manifest, loopback, settings }),
   );
 
-  serve = (req: Request) => runWithServerRLS(async () => {
+  serve = (req, info) => runWithServerRLS(async () => {
     const ctx: AdapterRequestContext = {
       request: req,
-      ip: '', // TODO
+      ip: info.ip ?? '', // hattip types ip as a string. this goes away when we replace hattip compose
       platform: {},
       env: (name) => process.env[name],
       passThrough: () => {}, // we use the default 404 response from Hattip

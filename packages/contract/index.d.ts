@@ -10,7 +10,10 @@
 // --- server runtime contract ----------------------------------------------
 
 /** A web-standard request handler: the boundary every runtime adapter bridges to. */
-export type Serve = (request: Request) => Promise<Response>;
+export type Serve = (request: Request, info: RequestInfo) => Promise<Response>;
+export type RequestInfo = {
+  ip: string | null;
+};
 
 /**
  * An object representing a server. For now it's mostly redundant with Serve,

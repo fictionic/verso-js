@@ -138,7 +138,8 @@ async function fetch(rawUrl: string, rawInit: VersoFetchInit = {}, overrideSetti
 
   const sendRequest = () => {
     if (useLoopback) {
-      return RLS().handleLoopbackRequest!(resolvedRequest);
+      // there is no socket, so there is no client ip
+      return RLS().handleLoopbackRequest!(resolvedRequest, { ip: null });
     } else {
       return nativeFetch(resolvedRequest);
     }

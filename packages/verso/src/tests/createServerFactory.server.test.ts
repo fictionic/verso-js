@@ -31,7 +31,7 @@ const server = createServerFactory({
 })(runtime);
 
 function getBundle(basename: string): Promise<Response> {
-  return server.serve(new Request(`https://${HOST}${CLIENT_BUNDLE_URL_PREFIX}${basename}`));
+  return server.serve(new Request(`https://${HOST}${CLIENT_BUNDLE_URL_PREFIX}${basename}`), { ip: null });
 }
 
 describe('bundle serving', () => {

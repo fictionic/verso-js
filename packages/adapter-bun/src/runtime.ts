@@ -4,7 +4,6 @@ import type {
   BuildPaths,
   ClientManifest,
   ServerFactory,
-  Serve,
 } from "@verso-js/contract";
 import {createFileLoader} from "./file";
 import {createStaticFileServer, type StaticCacheOptions} from "./static";
@@ -52,7 +51,10 @@ export async function bootBun(runDir: string, paths: BuildPaths, opts: ServeOpti
   process.once('SIGTERM', shutdown);
 }
 
-export async function createVersoBunHandler(runDir: string, paths: BuildPaths, staticCacheOpts: StaticCacheOptions): Promise<Serve> {
+// the signature of Bun.serve's fetch handler
+export type BunFetchHandler = (req: Request, server: Bun.Server<undefined>) => Promise<Response>;
+
+export async function createVersoBunHandler(runDir: string, paths: BuildPaths, staticCacheOpts: StaticCacheOptions): Promise<BunFetchHandler> {
   const {
     serverEntryBasename,
     clientManifestBasename,
@@ -78,10 +80,11 @@ export async function createVersoBunHandler(runDir: string, paths: BuildPaths, s
 
   const staticFileServer = createStaticFileServer(rootDir, staticCacheOpts);
 
-  return async (req: Request) => {
+  return async (req, server) => {
     const staticRes = staticFileServer.tryServeStatic(req);
     if (staticRes) return staticRes;
-    return await versoServer.serve(req);
+    // null if Bun has no address for the request (e.g. a unix socket)
+    return await versoServer.serve(req, { ip: server.requestIP(req)?.address ?? null });
   };
 }
 
