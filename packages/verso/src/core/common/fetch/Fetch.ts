@@ -33,12 +33,15 @@ const RLS = getRLS<{
   originSetting?: FetchOrigin;
   handleLoopbackRequest?: Serve;
   interceptor?: FetchRequestInterceptor;
+  locked?: boolean; // prevent calling fetch in handler init
 }>();
 
 // the verso-facing interface
 export const Fetch = {
   serverInit,
   clientInit,
+  lock,
+  unlock,
   getServerCache,
   getClientCache,
   fetch,
@@ -53,6 +56,7 @@ function serverInit(
   loopback: Serve,
   serverSettings: ServerSettings,
 ) {
+  lock();
   RLS().serverCache = new FetchServerCache();
   const forwardedRequestHeaders = new Headers();
   for (const name of FORWARDED_REQUEST_HEADERS) {
@@ -67,11 +71,20 @@ function serverInit(
 }
 
 function clientInit(fetchCache?: DehydratedCache) {
+  lock();
   const cache = new FetchClientCache();
   if (fetchCache) {
     cache.rehydrate(fetchCache);
   }
   RLS().clientCache = cache;
+}
+
+function lock() {
+  RLS().locked = true;
+}
+
+function unlock() {
+  RLS().locked = false;
 }
 
 function getServerCache() {
@@ -89,6 +102,9 @@ function getClientCache() {
  * passed to URL or Request objects.
  */
 async function fetch(rawUrl: string, rawInit: VersoFetchInit = {}, overrideSettings?: FetchRequestSettings): Promise<Response> {
+  if (RLS().locked) {
+    throw new Error('[verso] Cannot call fetch() during handler init');
+  }
   const {
     url: interceptedUrl,
     init: _interceptedInit,

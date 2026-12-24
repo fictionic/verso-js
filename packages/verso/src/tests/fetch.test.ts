@@ -42,8 +42,15 @@ function initServer(opts: {
   const request = opts.request ?? new Request('https://app.example.com/');
   const loopback = opts.loopback ?? loopbackStub();
   Fetch.serverInit(request, loopback, fullSettings(opts.settings));
+  // init locks Fetch. unlock it, as the resolver does when the handler chain exists.
+  Fetch.unlock();
   if (opts.cookies) new ServerCookies(request);
   return { request, loopback };
+}
+
+function initClient(fetchCache?: DehydratedCache) {
+  Fetch.clientInit(fetchCache);
+  Fetch.unlock();
 }
 
 function dehydrate(): DehydratedCache {
@@ -79,8 +86,40 @@ function describePathRelativeUrls(setup: () => void) {
   });
 }
 
+const LOCK_ERROR = 'Cannot call fetch() during handler init';
+
+function describeLock(init: () => void) {
+  describe('Lock', () => {
+    const url = 'https://api.example.com/data';
+
+    testWithRLS('init locks fetch: it rejects, and nativeFetch is not called', async () => {
+      init();
+      await expect(Fetch.fetch(url)).rejects.toThrow(LOCK_ERROR);
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    testWithRLS('unlock allows fetch', async () => {
+      mockFetch.mockResolvedValue(jsonResponse());
+      init();
+      Fetch.unlock();
+      await Fetch.fetch(url);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    testWithRLS('lock after unlock blocks fetch again', async () => {
+      init();
+      Fetch.unlock();
+      Fetch.lock();
+      await expect(Fetch.fetch(url)).rejects.toThrow(LOCK_ERROR);
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+  });
+}
+
 describe('Fetch orchestration', () => {
   serverSide(() => {
+    describeLock(() => Fetch.serverInit(new Request('https://app.example.com/'), loopbackStub(), fullSettings()));
+
     describe('Server-side request orchestration', () => {
       testWithRLS('two concurrent GETs to the same URL hit nativeFetch once; both get the data', async () => {
         mockFetch.mockResolvedValue(jsonResponse('{"hello":"world"}'));
@@ -499,9 +538,11 @@ describe('Fetch orchestration', () => {
       };
     }
 
+    describeLock(() => Fetch.clientInit());
+
     describe('Client-side fetch branch', () => {
       testWithRLS('cache hit replays server data with no nativeFetch call, then consumes the entry', async () => {
-        Fetch.clientInit(dehydratedWith(1));
+        initClient(dehydratedWith(1));
 
         const hit = await Fetch.fetch(URL);
         expect(mockFetch).not.toHaveBeenCalled();
@@ -514,7 +555,7 @@ describe('Fetch orchestration', () => {
 
       testWithRLS('a pending entry evicted by a late arrival falls back to nativeFetch', async () => {
         mockFetch.mockResolvedValue(new Response('fresh', { headers: { 'Content-Type': 'application/octet-stream' } }));
-        Fetch.clientInit({
+        initClient({
           [URL]: [{
             aux: { method: 'GET', query: '', body: null },
             data: { response: null, error: null, requesters: 1 },
@@ -533,7 +574,7 @@ describe('Fetch orchestration', () => {
       });
 
       testWithRLS('a cached error is consumed: the next fetch goes to nativeFetch', async () => {
-        Fetch.clientInit({
+        initClient({
           [URL]: [{
             aux: { method: 'GET', query: '', body: null },
             data: { response: null, error: { name: 'Error', message: 'server boom' }, requesters: 1 },
@@ -551,13 +592,13 @@ describe('Fetch orchestration', () => {
 
       testWithRLS('URL absent from the rehydrated cache falls through to nativeFetch', async () => {
         mockFetch.mockResolvedValue(new Response('miss', { headers: { 'Content-Type': 'text/plain' } }));
-        Fetch.clientInit(dehydratedWith(1));
+        initClient(dehydratedWith(1));
         await Fetch.fetch('https://api.example.com/other');
         expect(mockFetch).toHaveBeenCalledTimes(1);
       });
 
       testWithRLS('an entry with 2 requesters replays twice; the third fetch goes to nativeFetch', async () => {
-        Fetch.clientInit(dehydratedWith(2));
+        initClient(dehydratedWith(2));
 
         // in sequence, so the first fetch consumes the entry before the second
         const r1 = await Fetch.fetch(URL);
@@ -574,13 +615,13 @@ describe('Fetch orchestration', () => {
 
       testWithRLS('a root-relative URL that misses resolves against location.origin', async () => {
         mockFetch.mockResolvedValue(new Response('miss', { headers: { 'Content-Type': 'text/plain' } }));
-        Fetch.clientInit();
+        initClient();
         await Fetch.fetch('/api/data?x=1');
         expect(nativeFetchRequest().url).toBe(`${location.origin}/api/data?x=1`);
       });
 
       testWithRLS('a root-relative URL hits the cache under its raw URL', async () => {
-        Fetch.clientInit({
+        initClient({
           '/api/data': [{
             aux: { method: 'GET', query: '', body: null },
             data: { response: { body: { text: 'cached' }, status: 200 }, error: null, requesters: 1 },
@@ -593,7 +634,7 @@ describe('Fetch orchestration', () => {
 
       testWithRLS('post-hydration (clientInit with no payload) goes straight to nativeFetch', async () => {
         mockFetch.mockResolvedValue(new Response('live', { headers: { 'Content-Type': 'text/plain' } }));
-        Fetch.clientInit();
+        initClient();
         await Fetch.fetch(URL);
         expect(mockFetch).toHaveBeenCalledTimes(1);
       });
@@ -614,7 +655,7 @@ describe('Fetch orchestration', () => {
 
       testWithRLS('a rehydrated error is not reported as unhandled before the client fetch', async () => {
         const unhandled = trackUnhandledRejections();
-        Fetch.clientInit({
+        initClient({
           [URL]: [{
             aux: { method: 'GET', query: '', body: null },
             data: { response: null, error: { name: 'Error', message: 'server boom' }, requesters: 1 },
@@ -627,7 +668,7 @@ describe('Fetch orchestration', () => {
 
       testWithRLS('a late-arrival error is not reported as unhandled before the client fetch', async () => {
         const unhandled = trackUnhandledRejections();
-        Fetch.clientInit({
+        initClient({
           [URL]: [{
             aux: { method: 'GET', query: '', body: null },
             data: { response: null, error: null, requesters: 1 },
@@ -643,6 +684,6 @@ describe('Fetch orchestration', () => {
       });
     });
 
-    describePathRelativeUrls(() => Fetch.clientInit());
+    describePathRelativeUrls(() => initClient());
   });
 });

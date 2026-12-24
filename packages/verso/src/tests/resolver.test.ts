@@ -6,12 +6,20 @@ import { defineMiddleware } from '../core/common/handler/Middleware';
 import type { RoutesMap } from '../core/config';
 import type { RouteHandlerDefinition, RouteHandlerType } from '../core/common/handler/RouteHandler';
 import {withRLS} from '../userland/testing';
+import { Fetch } from '../core/common/fetch/Fetch';
 
 function makeRequest(path: string, method = 'GET'): Request {
   return new Request(`http://localhost${path}`, { method });
 }
 
 type AnyDef = RouteHandlerDefinition<RouteHandlerType, any, any>;
+
+const LOCK_ERROR = 'Cannot call fetch() during handler init';
+
+// starts a fetch and records how it settles, so that a rejection is never unhandled
+function settleFetch(): Promise<string> {
+  return Fetch.fetch('https://api.example.com/data').then(() => 'resolved', (err: Error) => err.message);
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -486,6 +494,63 @@ describe('Resolver', () => {
       expect(res.kind).toBe('response');
       if (res.kind !== 'response') return;
       expect(res.statusCode).toBe(503);
+    });
+  });
+
+  describe('Fetch lock during init', () => {
+    test('fetch() in handler init rejects', async () => {
+      const routes: RoutesMap = { p: { path: '/p', handler: 'H' } };
+      let settled!: Promise<string>;
+      const handler = definePage(() => {
+        settled = settleFetch();
+        return {
+          getRouteDirective: () => ({ kind: 'ok' }),
+          getElements: () => [],
+        };
+      });
+      const resolver = new Resolver(routes, () => handler, []);
+      await withRLS(() => resolver.resolveRoute(makeRequest('/p')));
+      expect(await settled).toContain(LOCK_ERROR);
+    });
+
+    test('fetch() in middleware init rejects', async () => {
+      const routes: RoutesMap = { p: { path: '/p', handler: 'H' } };
+      const handler = definePage(() => ({
+        getRouteDirective: () => ({ kind: 'ok' }),
+        getElements: () => [],
+      }));
+      let settled!: Promise<string>;
+      const middleware = defineMiddleware('all', () => {
+        settled = settleFetch();
+        return {};
+      });
+      const resolver = new Resolver(routes, () => handler, [middleware]);
+      await withRLS(() => resolver.resolveRoute(makeRequest('/p')));
+      expect(await settled).toContain(LOCK_ERROR);
+    });
+
+    test("fetch() in a proxied route's init rejects", async () => {
+      const routes: RoutesMap = {
+        a: { path: '/a', handler: 'A' },
+        b: { path: '/b', handler: 'B' },
+      };
+      const aHandler = definePage(() => ({
+        getRouteDirective: () => ({ kind: 'proxy', routeName: 'b' }),
+        getElements: () => [],
+      }));
+      let settled!: Promise<string>;
+      const bHandler = definePage(() => {
+        settled = settleFetch();
+        return {
+          getRouteDirective: () => ({ kind: 'ok' }),
+          getElements: () => [],
+        };
+      });
+      const handlers: Record<string, AnyDef> = { a: aHandler, b: bHandler };
+      const resolver = new Resolver(routes, (name) => handlers[name] ?? null, []);
+      const res = await withRLS(() => resolver.resolveRoute(makeRequest('/a')));
+      expect(res.kind === 'response' && res.routeName).toBe('b');
+      expect(await settled).toContain(LOCK_ERROR);
     });
   });
 });

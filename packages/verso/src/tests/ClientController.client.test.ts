@@ -90,6 +90,13 @@ function makeController(getElements: () => ReactElement[]) {
   return controller;
 }
 
+// resolveRoute is mocked, so nothing unlocks Fetch. unlock it as the real
+// resolver does, then fetch.
+function unlockedFetch(url: string): Promise<Response> {
+  Fetch.unlock();
+  return Fetch.fetch(url);
+}
+
 const frame = (options: NavigateOptions) => ({ [VERSO_HISTORY_FRAME_KEY]: { options } });
 
 function plantRoot(i: number): HTMLElement {
@@ -217,7 +224,7 @@ describe('ClientController', () => {
 
         let fetchPromise!: Promise<Response>;
         const controller = makeController(() => {
-          fetchPromise = Fetch.fetch('/api/data');
+          fetchPromise = unlockedFetch('/api/data');
           return [createElement('div', {}, 'A')];
         });
 
@@ -241,7 +248,7 @@ describe('ClientController', () => {
 
         let latePromise!: Promise<Response>;
         const controller = makeController(() => {
-          latePromise = Fetch.fetch('/api/late');
+          latePromise = unlockedFetch('/api/late');
           return [createElement('div', {}, 'A')];
         });
 
@@ -268,7 +275,7 @@ describe('ClientController', () => {
 
         let latePromise!: Promise<Response>;
         const controller = makeController(() => {
-          latePromise = Fetch.fetch('/api/late');
+          latePromise = unlockedFetch('/api/late');
           return [createElement('div', {}, 'A')];
         });
 
@@ -418,7 +425,7 @@ describe('ClientController', () => {
         nativeFetch.mockResolvedValue(new Response('network'));
         let fetchPromise!: Promise<Response>;
         const controller = makeController(() => {
-          fetchPromise = Fetch.fetch('/api/data');
+          fetchPromise = unlockedFetch('/api/data');
           return [createElement('div', {}, 'A')];
         });
 
@@ -761,7 +768,7 @@ describe('ClientController', () => {
       let fetchPromise!: Promise<Response>;
       resolveRoute.mockResolvedValueOnce(pageAt('b', {
         getElements: () => {
-          fetchPromise = Fetch.fetch('/api/data');
+          fetchPromise = unlockedFetch('/api/data');
           return [];
         },
       }));

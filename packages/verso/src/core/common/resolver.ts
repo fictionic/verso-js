@@ -9,6 +9,7 @@ import {isRedirectStatus} from "./redirect";
 import {MAX_RECURSIVE_DEPTH} from "./constants";
 import {getRLS} from "./RequestLocalStorage";
 import {exhaustive} from "../../util/invariant";
+import {Fetch} from "./fetch/Fetch";
 
 // Statuses that must not carry a message body per HTTP (RFC 9110): 1xx, 204, 304.
 function statusForbidsBody(code: number): boolean {
@@ -59,7 +60,15 @@ export class Resolver {
       return { kind: 'error' };
     }
 
+    // we're about to run app code for the first time. prevent calling fetch()
+    // within handler or middleware init, or in the add/set config hooks. it is
+    // safe to call only when we get to getRouteDirective, because a middleware
+    // might want to reject the request before the rest of the chain sees it.
+    // NOTE: Fetch locks on init, but we re-lock here for clarity, and because
+    // of the proxy case.
+    Fetch.lock();
     const chain = createHandlerChain(handler, versoRequest, route, this.globalMiddleware);
+    Fetch.unlock();
 
     let directive: RouteDirective;
     try {

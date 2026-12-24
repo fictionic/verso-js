@@ -4,10 +4,13 @@ import { Nav } from '../components/Nav';
 type Data = { name: string; id: number };
 
 export default definePage(() => {
-  const ready = fetch('/api/data').then((r) => r.json() as Promise<Data>);
+  let ready: Promise<Data>;
   return {
     getTitle: () => 'Fetch Data Page',
-    getRouteDirective: () => ({ kind: 'ok' }),
+    getRouteDirective: () => {
+      ready = fetch('/api/data').then((r) => r.json() as Promise<Data>);
+      return { kind: 'ok' };
+    },
     getElements: () => [
       <Root when={ready}>
         <DataDisplay />
