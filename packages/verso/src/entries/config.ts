@@ -1,2 +1,7 @@
-export { defineConfig, type VersoConfig, type FetchOrigin, type ServerSettings, type RoutesMap } from '../core/config';
+export {
+  defineConfig,
+  type VersoConfig,
+  type FetchOrigin,
+  type RoutesMap,
+} from '../core/config';
 

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { writeFile } from 'node:fs/promises';
 import react from '@vitejs/plugin-react';
 import { isRunnableDevEnvironment, normalizePath, type ModuleNode, type Plugin, type ViteDevServer } from 'vite';
-import { fillServerSettings, type RoutesMap, type VersoConfig } from '../core/config';
+import { fillServerConfig, type RoutesMap, type VersoConfig } from '../core/config';
 import type { RouteHandler } from '../core/common/handler/RouteHandler';
 import type { Script, Stylesheet } from '../core/common/handler/Page';
 import {
@@ -421,7 +421,17 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
           return next();
         };
 
-        const serverSettings = fillServerSettings(versoConfig.server);
+        const {
+          settings: serverSettings,
+          interceptorsPath: serverInterceptorsPath,
+        } = fillServerConfig(versoConfig.server);
+
+        const serverInterceptorsResolvedPath = serverInterceptorsPath ?
+          path.resolve(resolvedRootDir!, serverInterceptorsPath)
+          : null;
+        const resolvedInterceptors = serverInterceptorsResolvedPath ?
+          await importDefaultWithVite<Composable[]>(vite, serverInterceptorsResolvedPath)
+          : [];
 
         const serverEntryPath = path.resolve(VERSO_DIST_ROOT, VERSO_ENTRY.composeServer);
         const composeServer = await importDefaultWithVite<ComposeServer>(vite, serverEntryPath);
@@ -432,6 +442,7 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
           serveInternal: serveClientStylesheets,
           settings: serverSettings,
           allowLoopbackHosts: true,
+          resolvedInterceptors,
         });
 
         return () => {

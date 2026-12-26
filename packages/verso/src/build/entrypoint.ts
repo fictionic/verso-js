@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {fillClientSettings, fillServerSettings, type VersoConfig} from '../core/config';
+import {fillClientSettings, fillServerConfig, type VersoConfig} from '../core/config';
 import {VERSO_ENTRY} from './paths';
 import type {ServerFactory} from '@verso-js/contract';
 
@@ -15,15 +15,18 @@ export interface EntrypointGenerator {
 }
 
 export function createEntrypointGenerator(
-  handlerBasePath: string,
+  baseImportPath: string,
   versoConfig: VersoConfig,
 ): EntrypointGenerator {
 
-  const { routes, middleware, server: _serverSettings, client: _clientSettings } = versoConfig;
-  const serverSettings = fillServerSettings(_serverSettings);
-  const clientSettings = fillClientSettings(_clientSettings);
+  const { routes, middleware, server: unfilledServerConfig, client: unfilledClientSettings } = versoConfig;
+  const {
+    settings: serverSettings,
+    interceptorsPath: serverInterceptorsPath,
+  } = fillServerConfig(unfilledServerConfig)
+  const clientSettings = fillClientSettings(unfilledClientSettings);
   const middlewarePaths = (middleware ?? [])
-    .map((modulePath) => path.resolve(handlerBasePath, modulePath));
+    .map((modulePath) => path.resolve(baseImportPath, modulePath));
 
   return {
     generateClientEntrypoint(): string {
@@ -32,7 +35,7 @@ export function createEntrypointGenerator(
           // clientside, we generate lazy-loaders so each page is only imported when routed to
           // TODO: ensure that the requested routes's loader is module-preloaded
           const handlerPath = routeConfig.handler;
-          const absolutePagePath = path.resolve(handlerBasePath, handlerPath);
+          const absolutePagePath = path.resolve(baseImportPath, handlerPath);
           return `${quote(routeName)}: async () => (await import(${quote(absolutePagePath)})).default`;
         });
 
@@ -65,7 +68,7 @@ bootstrapClient(routes, pageLoaders, middleware, clientSettings);
           const handlerPath = routeConfig.handler;
           return {
             routeName,
-            modulePath: path.resolve(handlerBasePath, handlerPath),
+            modulePath: path.resolve(baseImportPath, handlerPath),
           };
         });
       const routeHandlerModulePaths = routeHandlerArray.map(({ modulePath }) => modulePath);
@@ -79,7 +82,10 @@ bootstrapClient(routes, pageLoaders, middleware, clientSettings);
       const {
         importStatements: middlewareImportStatements,
         importNames: middlewareImportNames,
-      }  = generateStaticImports(middlewarePaths, 'middleware');
+      } = generateStaticImports(middlewarePaths, 'middleware');
+
+      const serverInterceptorsResolvedPath = serverInterceptorsPath ?
+        path.resolve(baseImportPath, serverInterceptorsPath) : null;
 
       return `
 import { default as createServerFactory } from ${quote(CREATESERVERFACTORY_PATH)};
@@ -94,6 +100,12 @@ const routeHandlers = {
 ${middlewareImportStatements.join('\n')}
 const middleware = [${middlewareImportNames.join(',\n')}];
 
+${serverInterceptorsResolvedPath ? `
+import { default as resolvedInterceptors } from ${quote(serverInterceptorsResolvedPath)};
+`.trim() : `
+const resolvedInterceptors = [];
+`.trim()}
+
 const settings = ${JSON.stringify(serverSettings)};
 
 export default createServerFactory({
@@ -101,6 +113,7 @@ export default createServerFactory({
   routeHandlers,
   middleware,
   settings,
+  resolvedInterceptors,
 });
 `.trim();
     }

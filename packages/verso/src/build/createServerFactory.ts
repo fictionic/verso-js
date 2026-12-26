@@ -17,6 +17,7 @@ type CreateServerFactoryOpts = {
     [routeName: string]: RouteHandlerDefinition<any, any, any>;
   },
   settings: ServerSettings,
+  resolvedInterceptors: Composable[],
 };
 
 export function createServerFactory({
@@ -24,6 +25,7 @@ export function createServerFactory({
   middleware,
   routeHandlers,
   settings,
+  resolvedInterceptors,
 }: CreateServerFactoryOpts): ServerFactory {
   return (runtime: ServerRuntime): Server => {
     // first create the resolver
@@ -77,6 +79,7 @@ export function createServerFactory({
       serveInternal: serveBundles,
       settings,
       allowLoopbackHosts,
+      resolvedInterceptors,
     });
   }
 }

@@ -13,6 +13,7 @@ type ServerDeps = {
   serveInternal: Composable;
   settings: ServerSettings;
   allowLoopbackHosts?: boolean;
+  resolvedInterceptors: Composable[];
 };
 
 export type ComposeServer = (deps: ServerDeps) => Server;
@@ -23,6 +24,7 @@ export const composeServer: ComposeServer = ({
   serveInternal,
   settings,
   allowLoopbackHosts,
+  resolvedInterceptors,
 }) => {
   let serve: Serve;
 
@@ -37,6 +39,8 @@ export const composeServer: ComposeServer = ({
       handleUnexpectedError,
       // then set the Request's url property based on headers
       resolvePublicRequest(settings, allowLoopbackHosts),
+      // then run any user-defined server interceptors
+      ...resolvedInterceptors,
       // then handle serving bundles/etc (depends on dev vs prod)
       serveInternal,
       // then set up the failsafe handlers: user-configurable timeouts for

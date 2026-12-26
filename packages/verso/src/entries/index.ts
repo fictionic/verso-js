@@ -5,6 +5,9 @@ export { defineEndpoint, type Endpoint, type EndpointInit, type EndpointDefiniti
 export type { RouteHandlerCtx } from '../core/common/handler/RouteHandlerCtx';
 export type { RouteDirective } from '../core/common/handler/RouteHandler';
 
+// Server Interceptors
+export * from '../core/server/interceptor';
+
 // Environment
 export { isServer } from '../core/common/env';
 

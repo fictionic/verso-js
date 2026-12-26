@@ -5,6 +5,7 @@ export default defineConfig({
     // port 3001 keeps the fixture off the demo E2E port (3000)
     allowedHosts: ['localhost:3001'],
     fetchOrigin: 'loopback',
+    interceptors: './src/interceptors',
   },
   routes: {
     Health: { path: '/', handler: './src/endpoints/health' },

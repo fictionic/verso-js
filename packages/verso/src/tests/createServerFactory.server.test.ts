@@ -1,8 +1,13 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { ClientManifest, ServerRuntime } from '@verso-js/contract';
 import { createServerFactory } from '../build/createServerFactory';
 import { CLIENT_BUNDLE_URL_PREFIX } from '../build/paths';
 import { fillServerSettings } from '../core/config';
+import type { ServerInterceptor } from '../core/server/interceptor';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const HOST = 'app.example.com';
 
@@ -28,6 +33,7 @@ const server = createServerFactory({
   middleware: [],
   routeHandlers: {},
   settings: fillServerSettings({ allowedHosts: [HOST] }),
+  resolvedInterceptors: [],
 })(runtime);
 
 function getBundle(basename: string): Promise<Response> {
@@ -50,5 +56,90 @@ describe('bundle serving', () => {
   test('a bundle that loadBundle does not find is a 404', async () => {
     const res = await getBundle('missing-abc.js');
     expect(res.status).toBe(404);
+  });
+});
+
+describe('interceptors', () => {
+  function serverWith(interceptors: ServerInterceptor[], settings = fillServerSettings({ allowedHosts: [HOST] })) {
+    return createServerFactory({
+      routes: {},
+      middleware: [],
+      routeHandlers: {},
+      settings,
+      resolvedInterceptors: interceptors,
+    })(runtime);
+  }
+
+  const bundleUrl = `https://${HOST}${CLIENT_BUNDLE_URL_PREFIX}entry-abc.js`;
+
+  test('an interceptor sees the public url', async () => {
+    const seen: string[] = [];
+    const record: ServerInterceptor = (ctx, next) => {
+      seen.push(ctx.url.href);
+      return next();
+    };
+    const server = serverWith([record], fillServerSettings({ allowedHosts: [HOST], trustProxy: true }));
+
+    await server.serve(new Request('http://10.0.0.5:8080/x', {
+      headers: { 'x-forwarded-host': HOST, 'x-forwarded-proto': 'https' },
+    }), { ip: null });
+
+    expect(seen).toEqual([`https://${HOST}/x`]);
+  });
+
+  test('an interceptor does not run for a host that is not allowed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const record = vi.fn<ServerInterceptor>((_ctx, next) => next());
+
+    const res = await serverWith([record]).serve(new Request('https://evil.example.com/'), { ip: null });
+
+    expect(res.status).toBe(421);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  test('an interceptor gets the ip from the runtime', async () => {
+    const seen: (string | null)[] = [];
+    const record: ServerInterceptor = (ctx, next) => {
+      seen.push(ctx.ip);
+      return next();
+    };
+
+    await serverWith([record]).serve(new Request(bundleUrl), { ip: '203.0.113.1' });
+
+    expect(seen).toEqual(['203.0.113.1']);
+  });
+
+  test('an interceptor runs before bundle serving, and can respond in its place', async () => {
+    const block: ServerInterceptor = () => new Response('blocked', { status: 403 });
+
+    const res = await serverWith([block]).serve(new Request(bundleUrl), { ip: null });
+
+    expect(res.status).toBe(403);
+    expect(await res.text()).toBe('blocked');
+  });
+
+  test('an interceptor can change the response from downstream', async () => {
+    const addHeader: ServerInterceptor = async (_ctx, next) => {
+      const res = await next();
+      const changed = new Response(res.body, res);
+      changed.headers.set('x-intercepted', 'yes');
+      return changed;
+    };
+
+    const res = await serverWith([addHeader]).serve(new Request(bundleUrl), { ip: null });
+
+    expect(res.headers.get('x-intercepted')).toBe('yes');
+    expect(await res.text()).toBe('entry-abc.js');
+  });
+
+  test('an error in an interceptor gives a 500', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fail: ServerInterceptor = () => {
+      throw new Error('boom');
+    };
+
+    const res = await serverWith([fail]).serve(new Request(bundleUrl), { ip: null });
+
+    expect(res.status).toBe(500);
   });
 });

@@ -1,5 +1,8 @@
 export interface VersoConfig {
-  server?: Partial<ServerSettings>;
+  server?: Partial<ServerSettings> & Partial<{
+    // this is only used at build-time; keep it out of runtime state
+    interceptors: string;
+  }>;
   client?: Partial<ClientSettings>;
   middleware?: string[];
   routes: RoutesMap;
@@ -84,6 +87,21 @@ const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   failsafeTtfbDeadlineMs: 20_000,
   failsafeResponseDeadlineMs: 20_000,
 };
+
+// we want `interceptors` in the `server` block but we don't want it in the
+// `ServerSettings` type. this type exists to bridge the gap for internal use.
+export type ServerConfig = {
+  settings: ServerSettings;
+  interceptorsPath: string | null;
+};
+
+export function fillServerConfig(server?: VersoConfig['server']): ServerConfig {
+  const { interceptors, ...settings } = server ?? {};
+  return {
+    settings: fillServerSettings(settings),
+    interceptorsPath: interceptors ?? null,
+  };
+}
 
 export function fillServerSettings(s?: Partial<ServerSettings>): ServerSettings {
   const settings = Object.assign({}, DEFAULT_SERVER_SETTINGS, s);
