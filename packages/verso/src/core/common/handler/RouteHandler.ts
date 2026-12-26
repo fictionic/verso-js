@@ -4,8 +4,15 @@ import type {RouteHandlerCtx} from "./RouteHandlerCtx";
 import type {MaybePromise} from "../../../util/promise";
 import type {RedirectStatusCode} from "../redirect";
 import type {ParamData} from "path-to-regexp";
+import type {PageOptionalMethods, PageRequiredMethods} from "./Page";
+import type {EndpointRequiredMethods} from "./Endpoint";
 
-export interface HandlerRegistry {}
+// declared here in full, not by module augmentation in Page.ts and Endpoint.ts:
+// the d.ts bundler drops augmentations, so app code would see an empty registry
+export interface HandlerRegistry {
+  page: { optional: PageOptionalMethods; required: PageRequiredMethods };
+  endpoint: { optional: {}; required: EndpointRequiredMethods };
+}
 
 export type RouteHandlerType = keyof HandlerRegistry;
 

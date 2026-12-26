@@ -14,12 +14,6 @@ import {
   type StandardizedRouteHandler,
 } from "./RouteHandler";
 
-declare module './RouteHandler' {
-  interface HandlerRegistry {
-    page: { optional: PageOptionalMethods; required: PageRequiredMethods };
-  }
-}
-
 export interface PageOptionalMethods {
   getTitle(): MaybePromise<string | null>;
   getStylesheets(): MaybePromise<Stylesheet[]>;

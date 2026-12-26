@@ -1,12 +1,6 @@
 import type {MaybePromise} from "../../../util/promise";
 import {defineRouteHandler, type RouteHandler, type RouteHandlerDefinition, type RouteHandlerInit, type StandardizedRouteHandler} from "./RouteHandler";
 
-declare module './RouteHandler' {
-  interface HandlerRegistry {
-    endpoint: { optional: {}; required: EndpointRequiredMethods };
-  }
-}
-
 export interface EndpointRequiredMethods {
   getContentType(): string;
   getResponseData(): MaybePromise<BodyInit>;
