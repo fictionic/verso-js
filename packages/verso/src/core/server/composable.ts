@@ -37,7 +37,11 @@ export const compose = (composables: Composable[], final: Serve): Serve => {
           throw new Error("[verso] cannot call next() more than once");
         }
         calledNext = true;
-        return downstream(overrides?.request ?? request, {
+        const downstreamRequest = overrides?.request ?
+          // ensure that the upstream abort signal always propagates.
+          withMergedSignal(overrides.request, request.signal)
+          : request;
+        return downstream(downstreamRequest, {
           ip: overrides?.ip !== undefined ? overrides.ip : info.ip, // allow setting ip to null
         });
       };
@@ -50,4 +54,10 @@ export const compose = (composables: Composable[], final: Serve): Serve => {
     };
   };
   return composables.reduceRight<Serve>(reducer, final);
+}
+
+function withMergedSignal(request: Request, upstreamSignal: AbortSignal): Request {
+  return new Request(request, {
+    signal: AbortSignal.any([upstreamSignal, request.signal]),
+  });
 }

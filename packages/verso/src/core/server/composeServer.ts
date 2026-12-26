@@ -37,18 +37,15 @@ export const composeServer: ComposeServer = ({
     [
       // first make sure we're handling errors with a 500 response
       handleUnexpectedError,
+      // then set up the failsafe handlers: user-configurable timeouts for
+      // response-start (ttfb) and response-end.
+      handleFailsafeTimeouts(settings),
       // then set the Request's url property based on headers
       resolvePublicRequest(settings, allowLoopbackHosts),
       // then run any user-defined server interceptors
       ...resolvedInterceptors,
       // then handle serving bundles/etc (depends on dev vs prod)
       serveInternal,
-      // then set up the failsafe handlers: user-configurable timeouts for
-      // response-start (ttfb) and response-end.
-      // (note that this runs after the bundle/static serving, because we
-      // don't want to cut off the output stream of a raw file; we
-      // know it's bounded.)
-      handleFailsafeTimeouts(settings),
       // now we can do the thing we came here to do
       serveResponse({ resolver, manifest, loopback, settings }),
     ],

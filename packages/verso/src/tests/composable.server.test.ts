@@ -104,7 +104,7 @@ describe('next()', () => {
 
     await compose([rewrite, rec.composable], okFinal())(req('/old'), INFO);
 
-    expect(rec.seen[0]!.request).toBe(newRequest);
+    expect(rec.seen[0]!.request.url).toBe(newRequest.url);
     expect(rec.seen[0]!.url.pathname).toBe('/new');
     expect(rec.seen[0]!.ip).toBe('10.0.0.1');
   });
@@ -134,7 +134,60 @@ describe('next()', () => {
 
     await compose([override], final)(req(), INFO);
 
-    expect(final).toHaveBeenCalledWith(newRequest, {ip: '192.168.0.1'});
+    const [finalRequest, finalInfo] = final.mock.calls[0]!;
+    expect(finalRequest.url).toBe(newRequest.url);
+    expect(finalInfo).toEqual({ip: '192.168.0.1'});
+  });
+
+  test('a request override keeps the upstream signal', async () => {
+    const upstream = new AbortController();
+    const rewrite: Composable = (_ctx, next) => next({request: req('/new')});
+    const rec = recorder();
+
+    await compose([rewrite, rec.composable], okFinal())(
+      new Request('http://localhost/old', {signal: upstream.signal}),
+      INFO,
+    );
+    const downstreamSignal = rec.seen[0]!.request.signal;
+    expect(downstreamSignal.aborted).toBe(false);
+
+    upstream.abort('client gone');
+
+    expect(downstreamSignal.aborted).toBe(true);
+    expect(downstreamSignal.reason).toBe('client gone');
+  });
+
+  test('a request override keeps its own signal', async () => {
+    const own = new AbortController();
+    const rewrite: Composable = (_ctx, next) =>
+      next({request: new Request('http://localhost/new', {signal: own.signal})});
+    const rec = recorder();
+
+    await compose([rewrite, rec.composable], okFinal())(req('/old'), INFO);
+    const downstreamSignal = rec.seen[0]!.request.signal;
+
+    own.abort('timeout');
+
+    expect(downstreamSignal.aborted).toBe(true);
+    expect(downstreamSignal.reason).toBe('timeout');
+  });
+
+  test('a request override keeps its method, headers, and body', async () => {
+    const rewrite: Composable = (_ctx, next) => next({
+      request: new Request('http://localhost/new', {
+        method: 'POST',
+        headers: {'x-test': 'yes'},
+        body: 'payload',
+      }),
+    });
+    const rec = recorder();
+
+    await compose([rewrite, rec.composable], okFinal())(req('/old'), INFO);
+    const downstreamRequest = rec.seen[0]!.request;
+
+    expect(downstreamRequest.method).toBe('POST');
+    expect(downstreamRequest.headers.get('x-test')).toBe('yes');
+    expect(await downstreamRequest.text()).toBe('payload');
   });
 
   test('calling next() twice throws', async () => {
