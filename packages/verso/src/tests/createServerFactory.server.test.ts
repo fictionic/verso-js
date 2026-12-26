@@ -4,6 +4,8 @@ import { createServerFactory } from '../build/createServerFactory';
 import { CLIENT_BUNDLE_URL_PREFIX } from '../build/paths';
 import { fillServerSettings } from '../core/config';
 import type { ServerInterceptor } from '../core/server/interceptor';
+import { defineEndpoint } from '../core/common/handler/Endpoint';
+import { fetch } from '../core/common/fetch';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -107,6 +109,49 @@ describe('interceptors', () => {
     await serverWith([record]).serve(new Request(bundleUrl), { ip: '203.0.113.1' });
 
     expect(seen).toEqual(['203.0.113.1']);
+  });
+
+  test('an interceptor gets the page request ip on a loopback fetch', async () => {
+    const seen: [string, string | null][] = [];
+    const record: ServerInterceptor = (ctx, next) => {
+      seen.push([ctx.url.pathname, ctx.ip]);
+      return next();
+    };
+    const server = createServerFactory({
+      routes: {
+        Outer: { path: '/outer', handler: 'Outer' },
+        Inner: { path: '/inner', handler: 'Inner' },
+      },
+      middleware: [],
+      routeHandlers: {
+        Outer: defineEndpoint(() => {
+          let inner: Promise<string>;
+          return {
+            getRouteDirective: () => {
+              inner = fetch('/inner').then((res) => res.text());
+              return { kind: 'ok' };
+            },
+            getContentType: () => 'text/plain',
+            getResponseData: () => inner,
+          };
+        }),
+        Inner: defineEndpoint(() => ({
+          getRouteDirective: () => ({ kind: 'ok' }),
+          getContentType: () => 'text/plain',
+          getResponseData: () => 'inner',
+        })),
+      },
+      settings: fillServerSettings({ allowedHosts: [HOST], fetchOrigin: 'loopback' }),
+      resolvedInterceptors: [record],
+    })(runtime);
+
+    const res = await server.serve(new Request(`https://${HOST}/outer`), { ip: '203.0.113.1' });
+
+    expect(await res.text()).toBe('inner');
+    expect(seen).toEqual([
+      ['/outer', '203.0.113.1'],
+      ['/inner', '203.0.113.1'],
+    ]);
   });
 
   test('an interceptor runs before bundle serving, and can respond in its place', async () => {

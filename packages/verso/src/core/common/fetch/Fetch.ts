@@ -1,4 +1,4 @@
-import type {Serve} from '@verso-js/contract';
+import type {RequestInfo, Serve} from '@verso-js/contract';
 import type {FetchOrigin, ServerSettings} from '../../config';
 import {getAbortSignal} from '../abort';
 import {ServerCookies} from '../../server/ServerCookies';
@@ -30,6 +30,7 @@ const RLS = getRLS<{
   forwardedRequestHeaders?: Headers;
   requestUrl?: string;
   requestOrigin?: string;
+  loopbackInfo?: RequestInfo;
   originSetting?: FetchOrigin;
   handleLoopbackRequest?: Serve;
   interceptor?: FetchRequestInterceptor;
@@ -54,6 +55,7 @@ export function setFetchInterceptor(interceptor: FetchRequestInterceptor) {
 function serverInit(
   nativeRequest: Request,
   loopback: Serve,
+  clientIp: string | null,
   serverSettings: ServerSettings,
 ) {
   lock();
@@ -68,6 +70,10 @@ function serverInit(
   RLS().requestOrigin = new URL(nativeRequest.url).origin;
   RLS().originSetting = serverSettings.fetchOrigin;
   RLS().handleLoopbackRequest = loopback;
+  // loopback requests don't really have an IP, because there isn't really a
+  // socket. but for isomorphism we use the client's IP. only affects server
+  // interceptors; e.g. IP-based rate-limiting.
+  RLS().loopbackInfo = { ip: clientIp };
 }
 
 function clientInit(fetchCache?: DehydratedCache) {
@@ -138,8 +144,7 @@ async function fetch(rawUrl: string, rawInit: VersoFetchInit = {}, overrideSetti
 
   const sendRequest = () => {
     if (useLoopback) {
-      // there is no socket, so there is no client ip
-      return RLS().handleLoopbackRequest!(resolvedRequest, { ip: null });
+      return RLS().handleLoopbackRequest!(resolvedRequest, RLS().loopbackInfo!);
     } else {
       return nativeFetch(resolvedRequest);
     }

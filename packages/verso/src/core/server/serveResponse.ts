@@ -22,14 +22,14 @@ export function serveResponse({
   loopback,
   settings,
 }: Opts): Composable {
-  return async ({ request: req }, next) => {
+  return async ({ request: req, ip }, next) => {
     initAbort(req.signal);
 
     getServerStash().request = req;
     getServerStash().manifest = manifest;
     getServerStash().headersLocked = false;
 
-    Fetch.serverInit(req, loopback, settings);
+    Fetch.serverInit(req, loopback, ip, settings);
 
     const headers = new Headers();
     function concatHeaders(newHeaders: Headers) {

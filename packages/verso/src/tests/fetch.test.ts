@@ -38,10 +38,11 @@ function initServer(opts: {
   settings?: Partial<ServerSettings>;
   loopback?: Serve;
   cookies?: boolean;
+  ip?: string | null;
 } = {}) {
   const request = opts.request ?? new Request('https://app.example.com/');
   const loopback = opts.loopback ?? loopbackStub();
-  Fetch.serverInit(request, loopback, fullSettings(opts.settings));
+  Fetch.serverInit(request, loopback, opts.ip ?? null, fullSettings(opts.settings));
   // init locks Fetch. unlock it, as the resolver does when the handler chain exists.
   Fetch.unlock();
   if (opts.cookies) new ServerCookies(request);
@@ -118,7 +119,7 @@ function describeLock(init: () => void) {
 
 describe('Fetch orchestration', () => {
   serverSide(() => {
-    describeLock(() => Fetch.serverInit(new Request('https://app.example.com/'), loopbackStub(), fullSettings()));
+    describeLock(() => Fetch.serverInit(new Request('https://app.example.com/'), loopbackStub(), null, fullSettings()));
 
     describe('Server-side request orchestration', () => {
       testWithRLS('two concurrent GETs to the same URL hit nativeFetch once; both get the data', async () => {
@@ -201,9 +202,16 @@ describe('Fetch orchestration', () => {
         expect(mockFetch).not.toHaveBeenCalled();
       });
 
-      testWithRLS('a loopback request has a null ip', async () => {
+      testWithRLS('a loopback request gets the ip of the page request', async () => {
         const loopback = loopbackStub();
-        initServer({ settings: { fetchOrigin: 'loopback' }, loopback, cookies: true });
+        initServer({ settings: { fetchOrigin: 'loopback' }, loopback, cookies: true, ip: '203.0.113.1' });
+        await Fetch.fetch('/api/data');
+        expect(loopback.mock.calls[0]![1]).toEqual({ ip: '203.0.113.1' });
+      });
+
+      testWithRLS('a loopback request has a null ip when the page request has a null ip', async () => {
+        const loopback = loopbackStub();
+        initServer({ settings: { fetchOrigin: 'loopback' }, loopback, cookies: true, ip: null });
         await Fetch.fetch('/api/data');
         expect(loopback.mock.calls[0]![1]).toEqual({ ip: null });
       });
