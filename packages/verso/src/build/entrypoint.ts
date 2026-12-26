@@ -25,8 +25,8 @@ export function createEntrypointGenerator(
     interceptorsPath: serverInterceptorsPath,
   } = fillServerConfig(unfilledServerConfig)
   const clientSettings = fillClientSettings(unfilledClientSettings);
-  const middlewarePaths = (middleware ?? [])
-    .map((modulePath) => path.resolve(baseImportPath, modulePath));
+  const middlewareResolvedPath = middleware ?
+    path.resolve(baseImportPath, middleware) : null;
 
   return {
     generateClientEntrypoint(): string {
@@ -39,13 +39,8 @@ export function createEntrypointGenerator(
           return `${quote(routeName)}: async () => (await import(${quote(absolutePagePath)})).default`;
         });
 
-      const {
-        importStatements: middlewareImportStatements,
-        importNames: middlewareImportNames,
-      } = generateStaticImports(middlewarePaths, 'middleware');
-
       return `
-import { default as bootstrapClient } from ${quote(BOOTSTRAPCLIENT_PATH)};
+${renderImportDefaultAs('bootstrapClient', BOOTSTRAPCLIENT_PATH)}
 
 const routes = ${JSON.stringify(routes)};
 
@@ -55,8 +50,7 @@ const pageLoaders = {
   ${pageImporterEntries.join(',\n  ')}
 };
 
-${middlewareImportStatements.join('\n')}
-const middleware = [${middlewareImportNames.join(', ')}];
+${renderImportDefaultAsWithFallback('middleware', middlewareResolvedPath, '[]')}
 
 bootstrapClient(routes, pageLoaders, middleware, clientSettings);
 `.trim();
@@ -79,16 +73,11 @@ bootstrapClient(routes, pageLoaders, middleware, clientSettings);
       const routeHandlerImportEntries = routeHandlerArray
         .map(({ routeName }, i) => `${quote(routeName)}: ${routeHandlerImportNames[i]}`);
 
-      const {
-        importStatements: middlewareImportStatements,
-        importNames: middlewareImportNames,
-      } = generateStaticImports(middlewarePaths, 'middleware');
-
       const serverInterceptorsResolvedPath = serverInterceptorsPath ?
         path.resolve(baseImportPath, serverInterceptorsPath) : null;
 
       return `
-import { default as createServerFactory } from ${quote(CREATESERVERFACTORY_PATH)};
+${renderImportDefaultAs('createServerFactory', CREATESERVERFACTORY_PATH)}
 
 const routes = ${JSON.stringify(routes)};
 
@@ -97,14 +86,9 @@ const routeHandlers = {
   ${routeHandlerImportEntries.join(',\n  ')}
 };
 
-${middlewareImportStatements.join('\n')}
-const middleware = [${middlewareImportNames.join(',\n')}];
+${renderImportDefaultAsWithFallback('middleware', middlewareResolvedPath, '[]')}
 
-${serverInterceptorsResolvedPath ? `
-import { default as resolvedInterceptors } from ${quote(serverInterceptorsResolvedPath)};
-`.trim() : `
-const resolvedInterceptors = [];
-`.trim()}
+${renderImportDefaultAsWithFallback('resolvedInterceptors', serverInterceptorsResolvedPath, '[]')}
 
 const settings = ${JSON.stringify(serverSettings)};
 
@@ -128,6 +112,16 @@ function quote(s: string) {
   return JSON.stringify(s);
 }
 
+function renderImportDefaultAs(importName: string, modulePath: string): string {
+  return `import ${importName} from ${quote(modulePath)};`;
+}
+
+function renderImportDefaultAsWithFallback(importName: string, modulePath: string | null, fallback: string): string {
+  return modulePath ?
+    renderImportDefaultAs(importName, modulePath)
+    : `const ${importName} = ${fallback};`;
+}
+
 type StaticImports = {
   importStatements: string[];
   importNames: string[];
@@ -138,7 +132,7 @@ function generateStaticImports(modulePaths: string[], key: string): StaticImport
   modulePaths.forEach((modulePath, i) => {
     const importName = `${key}_${i}`;
     importNames.push(importName);
-    importStatements.push(`import ${importName} from ${quote(modulePath)};`);
+    importStatements.push(renderImportDefaultAs(importName, modulePath));
   });
   return {
     importStatements,

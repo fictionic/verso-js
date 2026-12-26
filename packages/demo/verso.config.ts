@@ -8,7 +8,7 @@ export default defineConfig({
   client: {
     reuseDom: false,
   },
-  middleware: ['./src/PageHeader'],
+  middleware: './src/middleware',
   routes: {
     // pages
     DemoPage: {

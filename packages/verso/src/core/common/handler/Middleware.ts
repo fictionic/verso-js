@@ -64,6 +64,10 @@ export function defineMiddleware<S extends Scope, C extends BaseConfig>(
   return { type: 'middleware', scope: scopeOrPageInit, init };
 }
 
+export function defineGlobalMiddleware(middleware: MiddlewareDefinition[]): MiddlewareDefinition[] {
+  return middleware;
+}
+
 type Chained<T> = {
   [K in keyof T]: NonNullable<T[K]> extends (...args: any[]) => infer R
     ? (next: () => R) => R

@@ -382,10 +382,12 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
         });
         const systemMiddleware = [bundleLoader];
 
-        const siteMiddlewarePaths = versoConfig.middleware ?? [];
-        const siteMiddleware = await Promise.all(
-          siteMiddlewarePaths.map(async (modulePath) => await importDefaultWithVite<MiddlewareDefinition>(vite, modulePath))
-        );
+        const siteMiddlewareResolvedPath = versoConfig.middleware ?
+          path.resolve(resolvedRootDir!, versoConfig.middleware)
+          : null;
+        const siteMiddleware = siteMiddlewareResolvedPath ?
+          await importDefaultWithVite<MiddlewareDefinition[]>(vite, siteMiddlewareResolvedPath)
+          : [];
         // systemMiddleware has to come first, so page modules + assets are loaded before any userland assets
         const globalMiddleware: Array<MiddlewareDefinition> = [...systemMiddleware, ...siteMiddleware];
 

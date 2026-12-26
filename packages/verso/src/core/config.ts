@@ -4,7 +4,7 @@ export interface VersoConfig {
     interceptors: string;
   }>;
   client?: Partial<ClientSettings>;
-  middleware?: string[];
+  middleware?: string;
   routes: RoutesMap;
 }
 
