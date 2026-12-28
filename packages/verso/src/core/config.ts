@@ -26,6 +26,8 @@ export type ServerSettings = {
    *     same process.
    *     Of course, you should only set this if you know all requests
    *     to relative URLs are actually routed by your Verso server.
+   *     Note that static content cannot be served by a loopback fetch; it will
+   *     404.
    *
    * If neither of these is desireable, configure an interceptor via
    * setFetchInterceptor(), and rewrite relative URLs to absolute URLs as desired.
