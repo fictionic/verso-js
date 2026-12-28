@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { ClientManifest, ServerRuntime } from '@verso-js/contract';
 import { createServerFactory } from '../build/createServerFactory';
 import { CLIENT_BUNDLE_URL_PREFIX } from '../build/paths';
-import { fillServerSettings } from '../core/config';
+import { fillServerSettings, type ServerSettings } from '../core/config';
 import type { ServerInterceptor } from '../core/server/interceptor';
 import { defineEndpoint } from '../core/common/handler/Endpoint';
 import { fetch } from '../core/common/fetch';
@@ -80,7 +80,7 @@ describe('interceptors', () => {
       seen.push(ctx.url.href);
       return next();
     };
-    const server = serverWith([record], fillServerSettings({ allowedHosts: [HOST], trustProxy: true }));
+    const server = serverWith([record], fillServerSettings({ allowedHosts: [HOST], numTrustedProxies: 1 }));
 
     await server.serve(new Request('http://10.0.0.5:8080/x', {
       headers: { 'x-forwarded-host': HOST, 'x-forwarded-proto': 'https' },
@@ -111,13 +111,37 @@ describe('interceptors', () => {
     expect(seen).toEqual(['203.0.113.1']);
   });
 
-  test('an interceptor gets the page request ip on a loopback fetch', async () => {
-    const seen: [string, string | null][] = [];
+  test('an interceptor gets the client ip from X-Forwarded-For behind a trusted proxy', async () => {
+    const seen: (string | null)[] = [];
     const record: ServerInterceptor = (ctx, next) => {
-      seen.push([ctx.url.pathname, ctx.ip]);
+      seen.push(ctx.ip);
       return next();
     };
-    const server = createServerFactory({
+    const server = serverWith([record], fillServerSettings({ allowedHosts: [HOST], numTrustedProxies: 1 }));
+
+    await server.serve(new Request(bundleUrl, {
+      headers: { 'x-forwarded-for': '198.51.100.7' },
+    }), { ip: '10.0.0.5' });
+
+    expect(seen).toEqual(['198.51.100.7']);
+  });
+
+  test('X-Forwarded-For with fewer entries than numTrustedProxies is a 500', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const record = vi.fn<ServerInterceptor>((_ctx, next) => next());
+    const server = serverWith([record], fillServerSettings({ allowedHosts: [HOST], numTrustedProxies: 2 }));
+
+    const res = await server.serve(new Request(bundleUrl, {
+      headers: { 'x-forwarded-for': '198.51.100.7' },
+    }), { ip: '10.0.0.5' });
+
+    expect(res.status).toBe(500);
+    expect(record).not.toHaveBeenCalled();
+    expect(consoleError).toHaveBeenCalled();
+  });
+
+  function loopbackServer(settings: ServerSettings, interceptor: ServerInterceptor) {
+    return createServerFactory({
       routes: {
         Outer: { path: '/outer', handler: 'Outer' },
         Inner: { path: '/inner', handler: 'Inner' },
@@ -141,9 +165,23 @@ describe('interceptors', () => {
           getResponseData: () => 'inner',
         })),
       },
-      settings: fillServerSettings({ allowedHosts: [HOST], fetchOrigin: 'loopback' }),
-      resolvedInterceptors: [record],
+      settings,
+      resolvedInterceptors: [interceptor],
     })(runtime);
+  }
+
+  function pathAndIpRecorder() {
+    const seen: [string, string | null][] = [];
+    const record: ServerInterceptor = (ctx, next) => {
+      seen.push([ctx.url.pathname, ctx.ip]);
+      return next();
+    };
+    return { seen, record };
+  }
+
+  test('an interceptor gets the page request ip on a loopback fetch', async () => {
+    const { seen, record } = pathAndIpRecorder();
+    const server = loopbackServer(fillServerSettings({ allowedHosts: [HOST], fetchOrigin: 'loopback' }), record);
 
     const res = await server.serve(new Request(`https://${HOST}/outer`), { ip: '203.0.113.1' });
 
@@ -151,6 +189,25 @@ describe('interceptors', () => {
     expect(seen).toEqual([
       ['/outer', '203.0.113.1'],
       ['/inner', '203.0.113.1'],
+    ]);
+  });
+
+  test('behind a trusted proxy, a loopback fetch keeps the client ip from X-Forwarded-For', async () => {
+    const { seen, record } = pathAndIpRecorder();
+    const server = loopbackServer(fillServerSettings({
+      allowedHosts: [HOST],
+      fetchOrigin: 'loopback',
+      numTrustedProxies: 1,
+    }), record);
+
+    const res = await server.serve(new Request(`https://${HOST}/outer`, {
+      headers: { 'x-forwarded-for': '198.51.100.7' },
+    }), { ip: '10.0.0.5' });
+
+    expect(await res.text()).toBe('inner');
+    expect(seen).toEqual([
+      ['/outer', '198.51.100.7'],
+      ['/inner', '198.51.100.7'],
     ]);
   });
 

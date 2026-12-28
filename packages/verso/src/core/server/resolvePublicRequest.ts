@@ -5,17 +5,19 @@ const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
 
 export function resolvePublicRequest(settings: ServerSettings, allowLoopbackHosts = false): Composable {
   const normalizedAllowedHosts = settings.allowedHosts.map((h) => h.toLowerCase());
-  return ({ request: rawReq, url: rawUrl }, next) => {
+  const hops = settings.numTrustedProxies;
+  const trustProxy = hops > 0;
+  return ({ request: rawReq, url: rawUrl, ip: rawIp }, next) => {
     // X-Forwarded-* can be a comma-separated chain ("client, proxy1, proxy2");
     // the value from the originating client's is the first entry.
     const forwardedProtocols = rawReq.headers.get('x-forwarded-proto');
     const forwardedHosts = rawReq.headers.get('x-forwarded-host');
 
-    const host = settings.trustProxy && forwardedHosts
+    const host = trustProxy && forwardedHosts
       ? forwardedHosts.split(',')[0]!.trim()
       : rawUrl.host; // intentionally using `host` instead of `hostname` (we need the port)
 
-    const protocol = settings.trustProxy && forwardedProtocols
+    const protocol = trustProxy && forwardedProtocols
       ? forwardedProtocols.split(',')[0]!.trim() + ':'
       : rawUrl.protocol;
 
@@ -30,12 +32,33 @@ export function resolvePublicRequest(settings: ServerSettings, allowLoopbackHost
       }
     }
 
+    const forwardedFor = rawReq.headers.get('x-forwarded-for');
+    // with no X-Forwarded-For, no proxy forwarded the request, so the ip of
+    // the connection is the client ip (e.g. a health check, or a loopback fetch)
+    const ip = trustProxy && forwardedFor !== null
+      ? forwardedClientIp(forwardedFor, hops)
+      : rawIp;
+
     const publicUrl = new URL(rawUrl.pathname + rawUrl.search, `${protocol}//${host}`);
     const resolvedRequest = new Request(publicUrl, rawReq); // passing Request as init copies method/headers/body/signal/duplex
     return next({
       request: resolvedRequest,
+      ip,
     });
   };
+}
+
+// each proxy adds the address that connected to it to the end of the list,
+// and the client can fake the entries on the left. so with N trusted proxies,
+// the client ip is the entry N places from the right.
+function forwardedClientIp(forwardedFor: string, hops: number): string {
+  const entries = forwardedFor.split(',').map((entry) => entry.trim());
+  if (hops > entries.length) {
+    // the request did not come through the proxies that the setting describes,
+    // so no entry is known to come from a trusted proxy
+    throw new Error(`[verso] numTrustedProxies is ${hops}, but X-Forwarded-For has only ${entries.length} entries`);
+  }
+  return entries[entries.length - hops]!;
 }
 
 function hostIsAllowed(host: string, allowedHosts: string[]): boolean {

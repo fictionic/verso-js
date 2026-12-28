@@ -15,8 +15,8 @@ export type FetchOrigin = 'request-host' | 'loopback';
 export type ServerSettings = {
   /**
    * Hosts permitted to reach the server. Requests whose Host header (or
-   * X-Forwarded-Host, when `trustProxy` is enabled) does not match an entry
-   * here are rejected with a 421 Misdirected Request.
+   * X-Forwarded-Host, when `numTrustedProxies` is more than 0) does not match an
+   * entry here are rejected with a 421 Misdirected Request.
    *
    * Matching is case-insensitive and includes the port if present in the
    * header. Entries beginning with `*` match any host ending with the
@@ -30,14 +30,22 @@ export type ServerSettings = {
    */
   allowedHosts: string[];
   /**
-   * Whether to trust the X-Forwarded-Proto and X-Forwarded-Host headers.
-   * If true, these headers will be used to assemble the URL of the request
-   * that getRequest() presents to route handlers server-side.
-   * Only set this if your server is sitting behind a reverse proxy.
+   * The number of trusted reverse proxies in front of the server. Affects only
+   * how the incoming HTTP request is presented to route handlers and server
+   * interceptors.
    *
-   * Default: false.
+   * When greater than 0:
+   * - The request's URL (as presented in `ctx.getRequest()` in route handlers /
+   *   middleware and `ctx.request` in server interceptors) will have its
+   *   hostname and port set by the X-Forwarded-Host and X-Forwarded-Proto
+   *   headers, respectively, instead of the Host header.
+   * - The request's IP address (as presented in `ctx.ip` in server
+   *   interceptors) will be determined by the X-Forwarded-For header, if
+   *   present (it will be set as the Nth value from the right).
+   *
+   * Default: 0.
    */
-  trustProxy: boolean;
+  numTrustedProxies: number;
   /**
    * How to handle server-side fetch() requests made against relative URLs.
    * - 'request-host':
@@ -82,7 +90,7 @@ export type ServerSettings = {
 
 const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   allowedHosts: [], // user must supply a nonempty array themselves
-  trustProxy: false,
+  numTrustedProxies: 0,
   fetchOrigin: 'request-host',
   failsafeTtfbDeadlineMs: 20_000,
   failsafeResponseDeadlineMs: 20_000,
@@ -107,6 +115,9 @@ export function fillServerSettings(s?: Partial<ServerSettings>): ServerSettings 
   const settings = Object.assign({}, DEFAULT_SERVER_SETTINGS, s);
   if (settings.allowedHosts.length === 0) {
     throw new Error("[verso] allowedHosts cannot be empty!");
+  }
+  if (!Number.isInteger(settings.numTrustedProxies) || settings.numTrustedProxies < 0) {
+    throw new Error(`[verso] numTrustedProxies must be an integer of 0 or more, not ${settings.numTrustedProxies}`);
   }
   return settings;
 };
