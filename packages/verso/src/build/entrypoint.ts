@@ -40,7 +40,7 @@ export function createEntrypointGenerator(
         });
 
       return `
-${renderImportDefaultAs('bootstrapClient', BOOTSTRAPCLIENT_PATH)}
+${renderImportDefault('bootstrapClient', BOOTSTRAPCLIENT_PATH)}
 
 const routes = ${JSON.stringify(routes)};
 
@@ -50,7 +50,7 @@ const pageLoaders = {
   ${pageImporterEntries.join(',\n  ')}
 };
 
-${renderImportDefaultAsWithFallback('middleware', middlewareResolvedPath, '[]')}
+${renderImportDefaultWithFallback('middleware', middlewareResolvedPath, '[]')}
 
 bootstrapClient(routes, pageLoaders, middleware, clientSettings);
 `.trim();
@@ -77,7 +77,7 @@ bootstrapClient(routes, pageLoaders, middleware, clientSettings);
         path.resolve(baseImportPath, serverInterceptorsPath) : null;
 
       return `
-${renderImportDefaultAs('createServerFactory', CREATESERVERFACTORY_PATH)}
+${renderImportDefault('createServerFactory', CREATESERVERFACTORY_PATH)}
 
 const routes = ${JSON.stringify(routes)};
 
@@ -86,9 +86,9 @@ const routeHandlers = {
   ${routeHandlerImportEntries.join(',\n  ')}
 };
 
-${renderImportDefaultAsWithFallback('middleware', middlewareResolvedPath, '[]')}
+${renderImportDefaultWithFallback('middleware', middlewareResolvedPath, '[]')}
 
-${renderImportDefaultAsWithFallback('resolvedInterceptors', serverInterceptorsResolvedPath, '[]')}
+${renderImportDefaultWithFallback('resolvedInterceptors', serverInterceptorsResolvedPath, '[]')}
 
 const settings = ${JSON.stringify(serverSettings)};
 
@@ -112,13 +112,13 @@ function quote(s: string) {
   return JSON.stringify(s);
 }
 
-function renderImportDefaultAs(importName: string, modulePath: string): string {
+function renderImportDefault(importName: string, modulePath: string): string {
   return `import ${importName} from ${quote(modulePath)};`;
 }
 
-function renderImportDefaultAsWithFallback(importName: string, modulePath: string | null, fallback: string): string {
+function renderImportDefaultWithFallback(importName: string, modulePath: string | null, fallback: string): string {
   return modulePath ?
-    renderImportDefaultAs(importName, modulePath)
+    renderImportDefault(importName, modulePath)
     : `const ${importName} = ${fallback};`;
 }
 
@@ -132,7 +132,7 @@ function generateStaticImports(modulePaths: string[], key: string): StaticImport
   modulePaths.forEach((modulePath, i) => {
     const importName = `${key}_${i}`;
     importNames.push(importName);
-    importStatements.push(renderImportDefaultAs(importName, modulePath));
+    importStatements.push(renderImportDefault(importName, modulePath));
   });
   return {
     importStatements,
