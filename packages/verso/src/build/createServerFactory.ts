@@ -56,7 +56,11 @@ export function createServerFactory({
       if (url.pathname.startsWith(CLIENT_BUNDLE_URL_PREFIX)) {
         const basename = clientAssetUrlToPath(url.pathname);
         const contents = await loadBundle(basename);
-        if (!contents) return notFound();
+        if (!contents) {
+          return new Response("Bundle file not found", {
+            status: 404,
+          });
+        }
         const contentType = lookupMimeType(basename) ?? 'application/octet-stream';
         // @ts-expect-error -- bogus error: lib.dom.d.ts defines BufferSource as ArrayBufferView<ArrayBuffer>, but undici (Node's actual Response impl) accepts ArrayBufferLike
         return new Response(contents, {
@@ -82,8 +86,4 @@ export function createServerFactory({
       resolvedInterceptors,
     });
   }
-}
-
-function notFound(): Response {
-  return new Response(null, { status: 404 });
 }
