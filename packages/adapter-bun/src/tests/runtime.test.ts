@@ -25,7 +25,7 @@ const MANIFEST: ClientManifest = {
 // - anything else: 'verso'
 const SERVER_ENTRY = `
 export default (runtime) => ({
-  serve: async (req) => {
+  serve: async (req, info) => {
     const { pathname } = new URL(req.url);
     if (pathname === '/runtime') {
       return Response.json({ manifest: runtime.manifest, allowLoopbackHosts: runtime.allowLoopbackHosts ?? null });
