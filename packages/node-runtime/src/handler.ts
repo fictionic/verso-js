@@ -11,6 +11,7 @@ type CreateVersoNodeHandlerOpts = {
   runDir: string;
   paths: BuildPaths;
   sirvOpts?: SirvOptions;
+  // for vite preview mode
   allowLoopbackHosts?: boolean;
 };
 
@@ -29,6 +30,7 @@ export async function createVersoNodeHandler({ runDir, paths, sirvOpts, allowLoo
         throw err;
       }
     },
+    getEnv: (name) => process.env[name],
     allowLoopbackHosts,
   });
 

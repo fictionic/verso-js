@@ -54,7 +54,11 @@ export async function bootBun(runDir: string, paths: BuildPaths, opts: ServeOpti
 // the signature of Bun.serve's fetch handler
 export type BunFetchHandler = (req: Request, server: Bun.Server<undefined>) => Promise<Response>;
 
-export async function createVersoBunHandler(runDir: string, paths: BuildPaths, staticCacheOpts: StaticCacheOptions): Promise<BunFetchHandler> {
+export async function createVersoBunHandler(
+  runDir: string,
+  paths: BuildPaths,
+  staticCacheOpts: StaticCacheOptions,
+): Promise<BunFetchHandler> {
   const {
     serverEntryBasename,
     clientManifestBasename,
@@ -73,6 +77,7 @@ export async function createVersoBunHandler(runDir: string, paths: BuildPaths, s
       if (!loaded) return null;
       return await loaded.file.bytes();
     },
+    getEnv: (name) => process.env[name],
   });
 
   const { staticDirBasename } = paths;

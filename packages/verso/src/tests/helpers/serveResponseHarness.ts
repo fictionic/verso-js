@@ -42,8 +42,7 @@ export function run(
 
   const resolver = new Resolver(routes, getRouteHandler, opts.globalMiddleware ?? []);
 
-  // serveResponse does not use allowedHosts, but fillServerSettings rejects an empty list
-  const settings = fillServerSettings({allowedHosts: ["localhost"], ...opts.settings});
+  const settings = fillServerSettings(opts.settings);
 
   const composed = compose(
     [

@@ -28,7 +28,7 @@ export default (runtime) => ({
   serve: async (req, info) => {
     const { pathname } = new URL(req.url);
     if (pathname === '/runtime') {
-      return Response.json({ manifest: runtime.manifest, allowLoopbackHosts: runtime.allowLoopbackHosts ?? null });
+      return Response.json({ manifest: runtime.manifest, env: runtime.getEnv('VERSO_HANDLER_TEST') ?? null });
     }
     if (pathname === '/ip') {
       return new Response(String(info.ip));
@@ -111,9 +111,14 @@ describe('createVersoBunHandler', () => {
     expect((await get(handler, '/bundle/subdir')).status).toBe(404);
   });
 
-  test('the runtime gets the manifest', async () => {
-    const got = JSON.parse((await get(handler, '/runtime')).text);
-    expect(got).toEqual({ manifest: MANIFEST, allowLoopbackHosts: null });
+  test('the runtime gets the manifest and process.env', async () => {
+    process.env.VERSO_HANDLER_TEST = 'from-env';
+    try {
+      const got = JSON.parse((await get(handler, '/runtime')).text);
+      expect(got).toEqual({ manifest: MANIFEST, env: 'from-env' });
+    } finally {
+      delete process.env.VERSO_HANDLER_TEST;
+    }
   });
 
   test('serve gets the client address as the ip', async () => {

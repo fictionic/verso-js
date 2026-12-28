@@ -18,8 +18,6 @@ function downstreamSignal(next: Mock<Next>): AbortSignal {
 
 function makeSettings(ttfb: number, response: number): ServerSettings {
   return {
-    allowedHosts: ['localhost'],
-    numTrustedProxies: 0,
     fetchOrigin: 'request-host',
     failsafeTtfbDeadlineMs: ttfb,
     failsafeResponseDeadlineMs: response,

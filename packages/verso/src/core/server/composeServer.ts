@@ -5,6 +5,7 @@ import {resolvePublicRequest} from "./resolvePublicRequest";
 import {serveResponse} from "./serveResponse";
 import {handleFailsafeTimeouts} from "./failsafe";
 import type {ClientManifest, Serve, Server} from "@verso-js/contract";
+import type {DeploymentSettings} from "./deployment";
 import {compose, type Composable} from "./composable";
 
 type ServerDeps = {
@@ -12,7 +13,7 @@ type ServerDeps = {
   manifest: ClientManifest | null;
   serveInternal: Composable;
   settings: ServerSettings;
-  allowLoopbackHosts?: boolean;
+  deployment: DeploymentSettings;
   resolvedInterceptors: Composable[];
 };
 
@@ -23,7 +24,7 @@ export const composeServer: ComposeServer = ({
   manifest,
   serveInternal,
   settings,
-  allowLoopbackHosts,
+  deployment,
   resolvedInterceptors,
 }) => {
   let serve: Serve;
@@ -43,7 +44,7 @@ export const composeServer: ComposeServer = ({
       // response-start (ttfb) and response-end.
       handleFailsafeTimeouts(settings),
       // then set the Request's url property based on headers
-      resolvePublicRequest(settings, allowLoopbackHosts),
+      resolvePublicRequest(deployment),
       // then run any user-defined server interceptors
       ...resolvedInterceptors,
       // then handle serving bundles/etc (depends on dev vs prod)

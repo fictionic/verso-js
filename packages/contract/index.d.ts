@@ -24,54 +24,24 @@ export interface Server {
   serve: Serve;
 }
 
-/**
- * Settings that are relevant to a deployed Verso server at runtime.
- */
-export type DeploymentSettings = {
-  /**
-   * Hosts permitted to reach the server. Requests whose Host header (or
-   * X-Forwarded-Host, when `numTrustedProxies` is more than 0) does not match
-   * an entry here are rejected with a 421 Misdirected Request.
-   *
-   * Matching is case-insensitive and includes the port if present in the
-   * header. Entries beginning with `*` match any host ending with the
-   * remainder of the string (e.g. `*.example.com` matches `app.example.com`
-   * and `foo.bar.example.com`).
-   *
-   * Must not be empty, unless `allowLoopbackHosts` is true.
-   */
-  allowedHosts: string[];
-  /**
-   * If true, `localhost` and `127.0.0.1` (with any port) are always allowed,
-   * and `allowedHosts` can be empty.
-   *
-   * Just a convenience for dev/preview mode.
-   */
-  allowLoopbackHosts: boolean;
-  /**
-   * The number of trusted reverse proxies in front of the server. Affects only
-   * how the incoming HTTP request is presented to route handlers and server
-   * interceptors.
-   *
-   * When greater than 0:
-   * - The request's URL (as presented in `ctx.getRequest()` in route handlers /
-   *   middleware and `ctx.request` in server interceptors) will have its
-   *   hostname and port set by the X-Forwarded-Host and X-Forwarded-Proto
-   *   headers, respectively, instead of the Host header.
-   * - The request's IP address (as presented in `ctx.ip` in server
-   *   interceptors) will be determined by the X-Forwarded-For header, if
-   *   present (it will be set as the Nth value from the right).
-   *
-   * Must be an integer of 0 or more.
-   */
-  numTrustedProxies: number;
-};
+export type GetEnv = (name: string) => string | undefined;
 
 /** Everything the built server entry needs from its host to come alive. */
 export type ServerRuntime = {
   manifest: ClientManifest;
   loadBundle: (bundleBasename: string) => Promise<Uint8Array | null>;
-  deployment: DeploymentSettings;
+  /**
+   * The environment of the deployment. Used for reading DeploymentSettings at
+   * startup.
+   */
+  getEnv: GetEnv;
+  /**
+   * If true, `localhost` and `127.0.0.1` (with any port) are always allowed
+   * as hosts. This exists only for the Vite preview server.
+   *
+   * Default false.
+   */
+  allowLoopbackHosts?: boolean;
 };
 
 /** Default export of the built server entry; turns a runtime into a server. */

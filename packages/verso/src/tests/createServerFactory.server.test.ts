@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { ClientManifest, ServerRuntime } from '@verso-js/contract';
 import { createServerFactory } from '../build/createServerFactory';
 import { CLIENT_BUNDLE_URL_PREFIX } from '../build/paths';
-import { fillServerSettings, type ServerSettings } from '../core/config';
+import { fillServerSettings } from '../core/config';
 import type { ServerInterceptor } from '../core/server/interceptor';
 import { defineEndpoint } from '../core/common/handler/Endpoint';
 import { fetch } from '../core/common/fetch';
@@ -25,18 +25,21 @@ const BUNDLES = new Set([
   'assets/data-abc.unknownext',
 ]);
 
-const runtime: ServerRuntime = {
-  manifest: EMPTY_MANIFEST,
-  loadBundle: async (basename) => BUNDLES.has(basename) ? new TextEncoder().encode(basename) : null,
-};
+function runtimeWith(numTrustedProxies = 0): ServerRuntime {
+  return {
+    manifest: EMPTY_MANIFEST,
+    loadBundle: async (basename) => BUNDLES.has(basename) ? new TextEncoder().encode(basename) : null,
+    getEnv: (name) => ({ ALLOWED_HOSTS: HOST, NUM_TRUSTED_PROXIES: String(numTrustedProxies) })[name],
+  };
+}
 
 const server = createServerFactory({
   routes: {},
   middleware: [],
   routeHandlers: {},
-  settings: fillServerSettings({ allowedHosts: [HOST] }),
+  settings: fillServerSettings(),
   resolvedInterceptors: [],
-})(runtime);
+})(runtimeWith());
 
 function getBundle(basename: string): Promise<Response> {
   return server.serve(new Request(`https://${HOST}${CLIENT_BUNDLE_URL_PREFIX}${basename}`), { ip: null });
@@ -62,14 +65,14 @@ describe('bundle serving', () => {
 });
 
 describe('interceptors', () => {
-  function serverWith(interceptors: ServerInterceptor[], settings = fillServerSettings({ allowedHosts: [HOST] })) {
+  function serverWith(interceptors: ServerInterceptor[], numTrustedProxies = 0) {
     return createServerFactory({
       routes: {},
       middleware: [],
       routeHandlers: {},
-      settings,
+      settings: fillServerSettings(),
       resolvedInterceptors: interceptors,
-    })(runtime);
+    })(runtimeWith(numTrustedProxies));
   }
 
   const bundleUrl = `https://${HOST}${CLIENT_BUNDLE_URL_PREFIX}entry-abc.js`;
@@ -80,7 +83,7 @@ describe('interceptors', () => {
       seen.push(ctx.url.href);
       return next();
     };
-    const server = serverWith([record], fillServerSettings({ allowedHosts: [HOST], numTrustedProxies: 1 }));
+    const server = serverWith([record], 1);
 
     await server.serve(new Request('http://10.0.0.5:8080/x', {
       headers: { 'x-forwarded-host': HOST, 'x-forwarded-proto': 'https' },
@@ -117,7 +120,7 @@ describe('interceptors', () => {
       seen.push(ctx.ip);
       return next();
     };
-    const server = serverWith([record], fillServerSettings({ allowedHosts: [HOST], numTrustedProxies: 1 }));
+    const server = serverWith([record], 1);
 
     await server.serve(new Request(bundleUrl, {
       headers: { 'x-forwarded-for': '198.51.100.7' },
@@ -129,7 +132,7 @@ describe('interceptors', () => {
   test('X-Forwarded-For with fewer entries than numTrustedProxies is a 500', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const record = vi.fn<ServerInterceptor>((_ctx, next) => next());
-    const server = serverWith([record], fillServerSettings({ allowedHosts: [HOST], numTrustedProxies: 2 }));
+    const server = serverWith([record], 2);
 
     const res = await server.serve(new Request(bundleUrl, {
       headers: { 'x-forwarded-for': '198.51.100.7' },
@@ -140,7 +143,7 @@ describe('interceptors', () => {
     expect(consoleError).toHaveBeenCalled();
   });
 
-  function loopbackServer(settings: ServerSettings, interceptor: ServerInterceptor) {
+  function loopbackServer(numTrustedProxies: number, interceptor: ServerInterceptor) {
     return createServerFactory({
       routes: {
         Outer: { path: '/outer', handler: 'Outer' },
@@ -165,9 +168,9 @@ describe('interceptors', () => {
           getResponseData: () => 'inner',
         })),
       },
-      settings,
+      settings: fillServerSettings({ fetchOrigin: 'loopback' }),
       resolvedInterceptors: [interceptor],
-    })(runtime);
+    })(runtimeWith(numTrustedProxies));
   }
 
   function pathAndIpRecorder() {
@@ -181,7 +184,7 @@ describe('interceptors', () => {
 
   test('an interceptor gets the page request ip on a loopback fetch', async () => {
     const { seen, record } = pathAndIpRecorder();
-    const server = loopbackServer(fillServerSettings({ allowedHosts: [HOST], fetchOrigin: 'loopback' }), record);
+    const server = loopbackServer(0, record);
 
     const res = await server.serve(new Request(`https://${HOST}/outer`), { ip: '203.0.113.1' });
 
@@ -194,11 +197,7 @@ describe('interceptors', () => {
 
   test('behind a trusted proxy, a loopback fetch keeps the client ip from X-Forwarded-For', async () => {
     const { seen, record } = pathAndIpRecorder();
-    const server = loopbackServer(fillServerSettings({
-      allowedHosts: [HOST],
-      fetchOrigin: 'loopback',
-      numTrustedProxies: 1,
-    }), record);
+    const server = loopbackServer(1, record);
 
     const res = await server.serve(new Request(`https://${HOST}/outer`, {
       headers: { 'x-forwarded-for': '198.51.100.7' },

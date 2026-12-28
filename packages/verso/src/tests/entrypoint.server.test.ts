@@ -17,7 +17,7 @@ function entrySettings(entry: string): unknown {
 
 describe('generateServerEntrypoint interceptors', () => {
   test('imports the interceptors module, resolved against the root', () => {
-    const entry = serverEntry({allowedHosts: ['app.example.com'], interceptors: './src/interceptors'});
+    const entry = serverEntry({interceptors: './src/interceptors'});
 
     const resolvedPath = path.resolve(ROOT, './src/interceptors');
     expect(entry).toContain(`import resolvedInterceptors from ${JSON.stringify(resolvedPath)};`);
@@ -25,23 +25,23 @@ describe('generateServerEntrypoint interceptors', () => {
   });
 
   test('uses an empty list when interceptors is not set', () => {
-    const entry = serverEntry({allowedHosts: ['app.example.com']});
+    const entry = serverEntry({});
 
     expect(entry).toContain('const resolvedInterceptors = [];');
     expect(entry).not.toContain('import resolvedInterceptors ');
   });
 
   test('keeps interceptors out of the serialized settings', () => {
-    const entry = serverEntry({allowedHosts: ['app.example.com'], interceptors: './src/interceptors'});
+    const entry = serverEntry({fetchOrigin: 'loopback', interceptors: './src/interceptors'});
 
     expect(entrySettings(entry)).not.toHaveProperty('interceptors');
-    expect(entrySettings(entry)).toHaveProperty('allowedHosts', ['app.example.com']);
+    expect(entrySettings(entry)).toHaveProperty('fetchOrigin', 'loopback');
   });
 });
 
 describe('entrypoint middleware', () => {
   const generator = (middleware?: string) =>
-    createEntrypointGenerator(ROOT, {server: {allowedHosts: ['app.example.com']}, middleware, routes: {}});
+    createEntrypointGenerator(ROOT, {middleware, routes: {}});
 
   test.each([
     ['server', (middleware?: string) => generator(middleware).generateServerEntrypoint()],

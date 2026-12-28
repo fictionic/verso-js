@@ -6,6 +6,7 @@ import {createViteBundleLoader, makeAsyncScript} from "./ViteBundleLoader";
 import {Resolver, type GetRouteHandler} from "../core/common/resolver";
 import {CLIENT_BUNDLE_URL_PREFIX, clientAssetUrlToPath} from "./paths";
 import {composeServer} from "../core/server/composeServer";
+import {readDeploymentSettings} from "../core/server/deployment";
 import type {Server, ServerFactory, ServerRuntime} from "@verso-js/contract";
 import {lookup as lookupMimeType} from 'mrmime';
 import type {Composable} from "../core/server/composable";
@@ -73,16 +74,16 @@ export function createServerFactory({
       return next();
     }
 
-    // allow serving from localhost in the preview server
-    const { allowLoopbackHosts } = runtime;
-
     // now we can wire it all together
     return composeServer({
       resolver,
       manifest,
       serveInternal: serveBundles,
       settings,
-      allowLoopbackHosts,
+      deployment: {
+        ...readDeploymentSettings(runtime.getEnv),
+        allowLoopbackHosts: runtime.allowLoopbackHosts ?? false,
+      },
       resolvedInterceptors,
     });
   }

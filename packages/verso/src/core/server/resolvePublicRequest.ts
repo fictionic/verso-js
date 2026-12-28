@@ -1,12 +1,14 @@
-import type {ServerSettings} from "../config";
+import {validateDeploymentSettings, type DeploymentSettings} from "./deployment";
 import type {Composable} from "./composable";
 
 const LOCAL_HOSTS = ['localhost', '127.0.0.1'];
 
-export function resolvePublicRequest(settings: ServerSettings, allowLoopbackHosts = false): Composable {
-  const normalizedAllowedHosts = settings.allowedHosts.map((h) => h.toLowerCase());
-  const hops = settings.numTrustedProxies;
-  const trustProxy = hops > 0;
+export function resolvePublicRequest(deployment: DeploymentSettings): Composable {
+  validateDeploymentSettings(deployment);
+  const { allowLoopbackHosts, allowedHosts } = deployment;
+  const normalizedAllowedHosts = allowedHosts.map((h) => h.toLowerCase());
+  const proxyHops = deployment.numTrustedProxies;
+  const trustProxy = proxyHops > 0;
   return ({ request: rawReq, url: rawUrl, ip: rawIp }, next) => {
     // X-Forwarded-* can be a comma-separated chain ("client, proxy1, proxy2");
     // the value from the originating client's is the first entry.
@@ -24,7 +26,6 @@ export function resolvePublicRequest(settings: ServerSettings, allowLoopbackHost
     const normalizedHost = host.toLowerCase();
 
     if (!hostIsAllowed(normalizedHost, normalizedAllowedHosts)) {
-      // allow all local hosts in dev/preview mode, for convenience. allowedHosts is mostly a prod setting
       const isAllowedLoopback = allowLoopbackHosts && LOCAL_HOSTS.includes(normalizedHost.split(':')[0]!);
       if (!isAllowedLoopback) {
         console.error(`[verso] Host not in allowedHosts: ${host}`);
@@ -36,7 +37,7 @@ export function resolvePublicRequest(settings: ServerSettings, allowLoopbackHost
     // with no X-Forwarded-For, no proxy forwarded the request, so the ip of
     // the connection is the client ip (e.g. a health check, or a loopback fetch)
     const ip = trustProxy && forwardedFor !== null
-      ? forwardedClientIp(forwardedFor, hops)
+      ? forwardedClientIp(forwardedFor, proxyHops)
       : rawIp;
 
     const publicUrl = new URL(rawUrl.pathname + rawUrl.search, `${protocol}//${host}`);

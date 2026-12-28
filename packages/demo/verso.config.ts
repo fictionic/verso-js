@@ -2,7 +2,6 @@ import { defineConfig } from '@verso-js/verso/config';
 
 export default defineConfig({
   server: {
-    allowedHosts: ['localhost:3000'],
     fetchOrigin: 'loopback',
   },
   client: {

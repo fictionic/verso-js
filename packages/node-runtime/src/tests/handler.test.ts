@@ -29,7 +29,11 @@ export default (runtime) => ({
   serve: async (req) => {
     const { pathname } = new URL(req.url);
     if (pathname === '/runtime') {
-      return Response.json({ manifest: runtime.manifest, allowLoopbackHosts: runtime.allowLoopbackHosts ?? null });
+      return Response.json({
+        manifest: runtime.manifest,
+        env: runtime.getEnv('VERSO_HANDLER_TEST') ?? null,
+        allowLoopbackHosts: runtime.allowLoopbackHosts ?? null,
+      });
     }
     if (pathname.startsWith('/bundle/')) {
       const bytes = await runtime.loadBundle(pathname.slice('/bundle/'.length));
@@ -60,6 +64,7 @@ afterAll(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 type Got = { status: number; headers: Headers; text: string };
@@ -112,9 +117,10 @@ describe('createVersoNodeHandler', () => {
     expect(errorSpy).toHaveBeenCalledWith('Unexpected error', expect.objectContaining({ code: 'EISDIR' }));
   });
 
-  test('the runtime gets the manifest', async () => {
+  test('the runtime gets the manifest and process.env', async () => {
+    vi.stubEnv('VERSO_HANDLER_TEST', 'from-env');
     const got = JSON.parse((await get(handler, '/runtime')).text);
-    expect(got).toEqual({ manifest: MANIFEST, allowLoopbackHosts: null });
+    expect(got).toEqual({ manifest: MANIFEST, env: 'from-env', allowLoopbackHosts: null });
   });
 });
 

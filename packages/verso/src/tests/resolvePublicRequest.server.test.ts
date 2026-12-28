@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { resolvePublicRequest } from '../core/server/resolvePublicRequest';
 import type { ComposableCtx, Next } from '../core/server/composable';
-import { fillServerSettings, type ServerSettings } from '../core/config';
+import type { DeploymentSettings } from '../core/server/deployment';
 
-function settings(overrides: Partial<ServerSettings> = {}): ServerSettings {
-  return fillServerSettings(overrides);
+function settings(overrides: Partial<DeploymentSettings> = {}): DeploymentSettings {
+  return { allowedHosts: [], allowLoopbackHosts: false, numTrustedProxies: 0, ...overrides };
 }
 
 afterEach(() => {
@@ -15,7 +15,7 @@ type RunResult = { request: Request; ip: string | null; response: Response | und
 
 // an accepted request goes to next(), so there is no response.
 // a rejected request keeps the original request and ip.
-async function run(setts: ServerSettings, request: Request, allowLoopbackHosts = false, ip: string | null = null): Promise<RunResult> {
+async function run(setts: DeploymentSettings, request: Request, ip: string | null = null): Promise<RunResult> {
   let downstream: { request: Request; ip: string | null } | undefined;
   const next: Next = (overrides) => {
     downstream = {
@@ -25,15 +25,15 @@ async function run(setts: ServerSettings, request: Request, allowLoopbackHosts =
     return Promise.resolve(new Response());
   };
   const ctx: ComposableCtx = { request, url: new URL(request.url), ip };
-  const response = await resolvePublicRequest(setts, allowLoopbackHosts)(ctx, next);
+  const response = await resolvePublicRequest(setts)(ctx, next);
   if (downstream) return { ...downstream, response: undefined };
   return { request, ip, response };
 }
 
 // a rejected request keeps its url, so tests that expect the host to be
 // accepted must also check that there is no response
-async function runAccepted(setts: ServerSettings, request: Request, allowLoopbackHosts = false): Promise<Request> {
-  const result = await run(setts, request, allowLoopbackHosts);
+async function runAccepted(setts: DeploymentSettings, request: Request): Promise<Request> {
+  const result = await run(setts, request);
   expect(result.response).toBeUndefined();
   return result.request;
 }
@@ -126,7 +126,7 @@ describe('resolvePublicRequest', () => {
       const raw = new Request('http://myapp.com/foo', {
         headers: { 'X-Forwarded-For': '198.51.100.7' },
       });
-      const { ip } = await run(settings({ allowedHosts: ['myapp.com'] }), raw, false, '10.0.0.5');
+      const { ip } = await run(settings({ allowedHosts: ['myapp.com'] }), raw, '10.0.0.5');
       expect(ip).toBe('10.0.0.5');
     });
   });
@@ -138,22 +138,22 @@ describe('resolvePublicRequest', () => {
     });
 
     test('with 1 hop, uses the last entry', async () => {
-      const { ip } = await run(hopsSettings(1), forwardedFor('198.51.100.7'), false, '10.0.0.5');
+      const { ip } = await run(hopsSettings(1), forwardedFor('198.51.100.7'), '10.0.0.5');
       expect(ip).toBe('198.51.100.7');
     });
 
     test('with 2 hops, uses the second entry from the right', async () => {
-      const { ip } = await run(hopsSettings(2), forwardedFor('198.51.100.7, 10.0.0.2'), false, '10.0.0.5');
+      const { ip } = await run(hopsSettings(2), forwardedFor('198.51.100.7, 10.0.0.2'), '10.0.0.5');
       expect(ip).toBe('198.51.100.7');
     });
 
     test('ignores entries that the client added on the left', async () => {
-      const { ip } = await run(hopsSettings(1), forwardedFor('203.0.113.66, 198.51.100.7'), false, '10.0.0.5');
+      const { ip } = await run(hopsSettings(1), forwardedFor('203.0.113.66, 198.51.100.7'), '10.0.0.5');
       expect(ip).toBe('198.51.100.7');
     });
 
     test('trims whitespace from entries', async () => {
-      const { ip } = await run(hopsSettings(2), forwardedFor('  198.51.100.7  ,10.0.0.2'), false, '10.0.0.5');
+      const { ip } = await run(hopsSettings(2), forwardedFor('  198.51.100.7  ,10.0.0.2'), '10.0.0.5');
       expect(ip).toBe('198.51.100.7');
     });
 
@@ -162,24 +162,24 @@ describe('resolvePublicRequest', () => {
       headers.append('X-Forwarded-For', '198.51.100.7');
       headers.append('X-Forwarded-For', '10.0.0.2');
       const raw = new Request('http://myapp.com/foo', { headers });
-      const { ip } = await run(hopsSettings(2), raw, false, '10.0.0.5');
+      const { ip } = await run(hopsSettings(2), raw, '10.0.0.5');
       expect(ip).toBe('198.51.100.7');
     });
 
     test('without X-Forwarded-For, keeps the ip of the connection', async () => {
       const raw = new Request('http://myapp.com/foo');
-      const { ip } = await run(hopsSettings(1), raw, false, '10.0.0.5');
+      const { ip } = await run(hopsSettings(1), raw, '10.0.0.5');
       expect(ip).toBe('10.0.0.5');
     });
 
     test('without X-Forwarded-For, keeps a null ip', async () => {
       const raw = new Request('http://myapp.com/foo');
-      const { ip } = await run(hopsSettings(1), raw, false, null);
+      const { ip } = await run(hopsSettings(1), raw, null);
       expect(ip).toBeNull();
     });
 
     test('throws when there are fewer entries than hops', async () => {
-      await expect(run(hopsSettings(2), forwardedFor('198.51.100.7'), false, '10.0.0.5'))
+      await expect(run(hopsSettings(2), forwardedFor('198.51.100.7'), '10.0.0.5'))
         .rejects.toThrow('numTrustedProxies is 2, but X-Forwarded-For has only 1 entries');
     });
 
@@ -188,7 +188,7 @@ describe('resolvePublicRequest', () => {
       const raw = new Request('http://evil.com/foo', {
         headers: { 'X-Forwarded-For': '198.51.100.7' },
       });
-      const { response } = await run(hopsSettings(2), raw, false, '10.0.0.5');
+      const { response } = await run(hopsSettings(2), raw, '10.0.0.5');
       expect(response?.status).toBe(421);
     });
   });
@@ -311,13 +311,13 @@ describe('resolvePublicRequest', () => {
         'http://127.0.0.1/foo',
         'http://localhost:5173/foo',
       ])('accepts %s when it is not in allowedHosts', async (url) => {
-        const request = await runAccepted(settings({ allowedHosts: ['myapp.com'] }), new Request(url), true);
+        const request = await runAccepted(settings({ allowedHosts: ['myapp.com'], allowLoopbackHosts: true }), new Request(url));
         expect(request.url).toBe(url);
       });
 
       test('still rejects non-loopback hosts', async () => {
         const raw = new Request('http://evil.com/foo');
-        const { response } = await run(settings({ allowedHosts: ['myapp.com'] }), raw, true);
+        const { response } = await run(settings({ allowedHosts: ['myapp.com'], allowLoopbackHosts: true }), raw);
         expect(response?.status).toBe(421);
       });
     });
@@ -336,6 +336,27 @@ describe('resolvePublicRequest', () => {
         const request = await runAccepted(settings({ allowedHosts: ['localhost'] }), raw);
         expect(request.url).toBe('http://localhost/foo');
       });
+    });
+  });
+
+  // these run when the server is created, so a bad deploy fails at startup
+  describe('deployment settings checks', () => {
+    test('rejects an empty allowedHosts', () => {
+      expect(() => resolvePublicRequest(settings({ allowedHosts: [] })))
+        .toThrow('ALLOWED_HOSTS must be provided');
+    });
+
+    test('accepts an empty allowedHosts with allowLoopbackHosts', () => {
+      expect(() => resolvePublicRequest(settings({ allowedHosts: [], allowLoopbackHosts: true }))).not.toThrow();
+    });
+
+    test.each([0, 1, 3])('accepts numTrustedProxies %d', (numTrustedProxies) => {
+      expect(() => resolvePublicRequest(settings({ allowedHosts: ['myapp.com'], numTrustedProxies }))).not.toThrow();
+    });
+
+    test.each([-1, 1.5, Number.NaN])('rejects numTrustedProxies %d', (numTrustedProxies) => {
+      expect(() => resolvePublicRequest(settings({ allowedHosts: ['myapp.com'], numTrustedProxies })))
+        .toThrow('NUM_TRUSTED_PROXIES, if provided, must be an integer of 0 or more');
     });
   });
 });

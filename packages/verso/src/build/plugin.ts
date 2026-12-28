@@ -29,6 +29,7 @@ import {makeAsyncScript} from './ViteBundleLoader';
 import type {DevServerStuff} from '../entries/dev';
 import {writeStaticDir} from './staticDir';
 import type {Composable} from '../core/server/composable';
+import {readDeploymentSettings} from '../core/server/deployment';
 
 const VERSO_CONFIG_FILE_NAME = 'verso.config.ts';
 
@@ -443,7 +444,11 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
           manifest: null,
           serveInternal: serveClientStylesheets,
           settings: serverSettings,
-          allowLoopbackHosts: true,
+          deployment: {
+            // obscure dev setups might want to use proxies or a custom hostname
+            ...readDeploymentSettings((name) => process.env[name]),
+            allowLoopbackHosts: true,
+          },
           resolvedInterceptors,
         });
 

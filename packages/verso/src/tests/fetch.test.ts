@@ -20,8 +20,6 @@ beforeEach(() => {
 
 function fullSettings(overrides?: Partial<ServerSettings>): ServerSettings {
   return {
-    allowedHosts: ['localhost'],
-    numTrustedProxies: 0,
     fetchOrigin: 'request-host',
     failsafeTtfbDeadlineMs: 20_000,
     failsafeResponseDeadlineMs: 20_000,
