@@ -252,6 +252,14 @@ describe('resolvePublicRequest', () => {
       expect(request.url).toBe('https://myapp.com/foo');
     });
 
+    test.each(['ftp', 'javascript', 'https:'])('throws when X-Forwarded-Proto is %j', async (proto) => {
+      const raw = new Request('http://myapp.com/foo', {
+        headers: { 'X-Forwarded-Proto': proto },
+      });
+      await expect(run(settings({ numTrustedProxies: 1, allowedHosts: ['myapp.com'] }), raw))
+        .rejects.toThrow('X-Forwarded-Proto must be http or https');
+    });
+
     test('trims whitespace from comma-separated entries', async () => {
       const raw = new Request('http://localhost:3000/foo', {
         headers: { 'X-Forwarded-Host': '   myapp.com   , proxy1.local' },

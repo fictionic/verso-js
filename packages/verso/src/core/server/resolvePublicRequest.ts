@@ -10,18 +10,16 @@ export function resolvePublicRequest(deployment: DeploymentSettings): Composable
   const proxyHops = deployment.numTrustedProxies;
   const trustProxy = proxyHops > 0;
   return ({ request: rawReq, url: rawUrl, ip: rawIp }, next) => {
-    // X-Forwarded-* can be a comma-separated chain ("client, proxy1, proxy2");
-    // the value from the originating client's is the first entry.
+    // X-Forwarded-Host and X-Forwarded-Proto usually have one value, set by the
+    // frontdoor reverse proxy and passed through to the server.
+    // (some proxies will append their own host/port to the end, but we don't
+    // support this. most other frameworks don't.)
     const forwardedProtocols = rawReq.headers.get('x-forwarded-proto');
     const forwardedHosts = rawReq.headers.get('x-forwarded-host');
 
     const host = trustProxy && forwardedHosts
       ? forwardedHosts.split(',')[0]!.trim()
       : rawUrl.host; // intentionally using `host` instead of `hostname` (we need the port)
-
-    const protocol = trustProxy && forwardedProtocols
-      ? forwardedProtocols.split(',')[0]!.trim() + ':'
-      : rawUrl.protocol;
 
     const normalizedHost = host.toLowerCase();
 
@@ -33,12 +31,17 @@ export function resolvePublicRequest(deployment: DeploymentSettings): Composable
       }
     }
 
+    const protocol = trustProxy && forwardedProtocols
+      ? forwardedProtocol(forwardedProtocols)
+      : rawUrl.protocol;
+
+    // now get the client's IP address
     const forwardedFor = rawReq.headers.get('x-forwarded-for');
-    // with no X-Forwarded-For, no proxy forwarded the request, so the ip of
-    // the connection is the client ip (e.g. a health check, or a loopback fetch)
     const ip = trustProxy && forwardedFor !== null
       ? forwardedClientIp(forwardedFor, proxyHops)
       : rawIp;
+    // (with no X-Forwarded-For, either the client connected directly, or it's a
+    // health check from the innermost reverse proxy, or a loopback fetch.)
 
     const publicUrl = new URL(rawUrl.pathname + rawUrl.search, `${protocol}//${host}`);
     const resolvedRequest = new Request(publicUrl, rawReq); // passing Request as init copies method/headers/body/signal/duplex
@@ -47,6 +50,15 @@ export function resolvePublicRequest(deployment: DeploymentSettings): Composable
       ip,
     });
   };
+}
+
+// only http and https are allowed
+function forwardedProtocol(forwardedProtocols: string): string {
+  const protocol = forwardedProtocols.split(',')[0]!.trim();
+  if (protocol !== 'http' && protocol !== 'https') {
+    throw new Error(`[verso] X-Forwarded-Proto must be http or https, not '${protocol}'`);
+  }
+  return protocol + ':';
 }
 
 // each proxy adds the address that connected to it to the end of the list,
