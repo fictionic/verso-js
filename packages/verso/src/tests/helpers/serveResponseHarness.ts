@@ -2,10 +2,9 @@ import vm from "node:vm";
 import {JSDOM} from "jsdom";
 import {VERSO_PIPE_NAME} from "../../core/common/VersoPipe";
 import {compose} from "../../core/server/composable";
-import {fallbackToNotFound, handleUnexpectedError} from "../../core/server/composeServer";
+import {fallbackToNotFound, handleUnexpectedError, setupRLS} from "../../core/server/composeServer";
 import {serveResponse} from "../../core/server/serveResponse";
 import {Resolver} from "../../core/common/resolver";
-import {runWithServerRLS} from "../../core/common/RequestLocalStorage";
 import {fillServerSettings, type RoutesMap, type ServerSettings} from "../../core/config";
 import {tick} from "../util/promise";
 import type {MiddlewareDefinition} from "../../core/common/handler/Middleware";
@@ -48,6 +47,7 @@ export function run(
 
   const composed = compose(
     [
+      setupRLS,
       handleUnexpectedError,
       serveResponse({
         resolver,
@@ -59,9 +59,7 @@ export function run(
     fallbackToNotFound,
   );
 
-  return runWithServerRLS(async () => {
-    return await composed(request, {ip: null});
-  });
+  return composed(request, {ip: null});
 }
 
 export async function responseBodyAsString(response: Response): Promise<string> {

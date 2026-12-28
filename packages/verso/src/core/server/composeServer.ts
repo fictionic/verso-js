@@ -33,9 +33,11 @@ export const composeServer: ComposeServer = ({
     return await serve(req, info);
   };
 
-  const run = compose(
+  serve = compose(
     [
-      // first make sure we're handling errors with a 500 response
+      // wrap everything in RLS
+      setupRLS,
+      // make sure we're handling errors with a 500 response
       handleUnexpectedError,
       // then set up the failsafe handlers: user-configurable timeouts for
       // response-start (ttfb) and response-end.
@@ -52,14 +54,16 @@ export const composeServer: ComposeServer = ({
     fallbackToNotFound,
   );
 
-  serve = (req, info) => runWithServerRLS(async () => {
-    return await run(req, info);
-  });
-
   return {
     serve,
   };
 }
+
+export const setupRLS: Composable = (_ctx, next) => {
+  return runWithServerRLS(async () => {
+    return await next();
+  });
+};
 
 export const handleUnexpectedError: Composable = async (_ctx, next) => {
   try {
