@@ -42,7 +42,7 @@ export const composeServer: ComposeServer = ({
       handleUnexpectedError,
       // then set up the failsafe handlers: user-configurable timeouts for
       // response-start (ttfb) and response-end.
-      handleFailsafeTimeouts(settings),
+      handleFailsafeTimeouts(settings.failsafe),
       // then set the Request's url property based on headers
       resolvePublicRequest(deployment),
       // then run any user-defined server interceptors

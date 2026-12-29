@@ -1,9 +1,9 @@
 import {describe, test, expect} from 'vitest';
-import {fillServerConfig, fillServerSettings} from '../core/config';
+import {resolveServerConfig, fillServerSettings} from '../core/config/server';
 
-describe('fillServerConfig', () => {
+describe('resolveServerConfig', () => {
   test('keeps interceptors out of the settings', () => {
-    const {settings, interceptorsPath} = fillServerConfig({
+    const {settings, interceptorsPath} = resolveServerConfig({
       fetchOrigin: 'loopback',
       interceptors: './src/interceptors',
     });
@@ -13,7 +13,7 @@ describe('fillServerConfig', () => {
   });
 
   test('fills the settings the same way as fillServerSettings', () => {
-    const {settings} = fillServerConfig({
+    const {settings} = resolveServerConfig({
       fetchOrigin: 'loopback',
       interceptors: './src/interceptors',
     });
@@ -22,7 +22,7 @@ describe('fillServerConfig', () => {
   });
 
   test('interceptorsPath is null when interceptors is not set', () => {
-    const {interceptorsPath} = fillServerConfig({fetchOrigin: 'loopback'});
+    const {interceptorsPath} = resolveServerConfig({fetchOrigin: 'loopback'});
 
     expect(interceptorsPath).toBeNull();
   });

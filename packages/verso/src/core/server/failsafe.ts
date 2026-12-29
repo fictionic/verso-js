@@ -1,10 +1,10 @@
-import type {ServerSettings} from "../config";
+import type {FailsafeSettings} from "../config/server";
 import type {Composable} from "./composable";
 
 const FAILSAFE_TIMEOUT_MSG = 'Failsafe timeout';
 
-export function handleFailsafeTimeouts(settings: ServerSettings): Composable {
-  const { failsafeTtfbDeadlineMs, failsafeResponseDeadlineMs } = settings;
+export function handleFailsafeTimeouts(settings: FailsafeSettings): Composable {
+  const { responseStartDeadlineMs, responseEndDeadlineMs } = settings;
   return async (ctx, next) => {
     const req = ctx.request;
 
@@ -15,7 +15,7 @@ export function handleFailsafeTimeouts(settings: ServerSettings): Composable {
     const failsafeResController = new AbortController();
     const failsafeResponseDeadlineTimeout = setTimeout(() => {
       failsafeResController.abort(FAILSAFE_TIMEOUT_MSG);
-    }, failsafeResponseDeadlineMs);
+    }, responseEndDeadlineMs);
     const mergedSignal = AbortSignal.any([
       upstreamSignal,
       failsafeResController.signal,
@@ -55,7 +55,7 @@ export function handleFailsafeTimeouts(settings: ServerSettings): Composable {
       failsafeTtfbResDfd.resolve(new Response(FAILSAFE_TIMEOUT_MSG, {
         status: 504,
       }));
-    }, failsafeTtfbDeadlineMs);
+    }, responseStartDeadlineMs);
     try {
       return await Promise.race([
         guardedRes,

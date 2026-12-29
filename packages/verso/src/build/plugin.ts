@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { writeFile } from 'node:fs/promises';
 import react from '@vitejs/plugin-react';
 import { isRunnableDevEnvironment, normalizePath, type ModuleNode, type Plugin, type ViteDevServer } from 'vite';
-import { fillServerConfig, type RoutesMap, type VersoConfig } from '../core/config';
+import { resolveConfig, type ResolvedVersoConfig, type RoutesMap, type VersoConfig } from '../core/config';
 import type { RouteHandler } from '../core/common/handler/RouteHandler';
 import type { Script, Stylesheet } from '../core/common/handler/Page';
 import {
@@ -64,7 +64,8 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
 
   // first load verso.config.ts
   const { configPath } = opts;
-  const versoConfig = (await importDefaultWithJiti<VersoConfig>(configPath));
+  const rawVersoConfig = (await importDefaultWithJiti<VersoConfig>(configPath));
+  const resolvedVersoConfig: ResolvedVersoConfig = resolveConfig(rawVersoConfig);
 
   // populated in configResolved
   let resolvedRootDir: string | null = null;
@@ -217,7 +218,7 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
           throw new Error(`[verso] base !== '/' is not supported (got ${JSON.stringify(config.base)}). Verso assumes a root deployment.`);
         }
         resolvedRootDir = config.root; // the user might have set a custom root dir
-        entrypointGenerator = createEntrypointGenerator(resolvedRootDir, versoConfig);
+        entrypointGenerator = createEntrypointGenerator(resolvedRootDir, resolvedVersoConfig);
 
         // enforce that the client and ssr env outDirs are siblings.
         // we need them to share a parent dir so we can colocate them with
@@ -239,7 +240,7 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
 
       async buildStart() {
         await resolveHandlers(
-          versoConfig.routes,
+          resolvedVersoConfig.routes,
           resolvedRootDir!,
           async (id) => await this.resolve(id),
         );
@@ -313,7 +314,7 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
           },
         };
 
-        for (const routeName of Object.keys(versoConfig.routes)) {
+        for (const routeName of Object.keys(resolvedVersoConfig.routes)) {
           const routeKey = routeManifestKeys[routeName];
           const routeEntry = routeKey ? viteManifest[routeKey] : undefined;
 
@@ -355,7 +356,7 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
 
       async configureServer(vite: ViteDevServer) {
         await resolveHandlers(
-          versoConfig.routes,
+          resolvedVersoConfig.routes,
           resolvedRootDir!,
           (id) => vite.environments.ssr.pluginContainer.resolveId(id),
         );
@@ -383,8 +384,8 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
         });
         const systemMiddleware = [bundleLoader];
 
-        const siteMiddlewareResolvedPath = versoConfig.middleware ?
-          path.resolve(resolvedRootDir!, versoConfig.middleware)
+        const siteMiddlewareResolvedPath = resolvedVersoConfig.middlewarePath ?
+          path.resolve(resolvedRootDir!, resolvedVersoConfig.middlewarePath)
           : null;
         const siteMiddleware = siteMiddlewareResolvedPath ?
           await importDefaultWithVite<MiddlewareDefinition[]>(vite, siteMiddlewareResolvedPath)
@@ -398,7 +399,7 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
           return await importDefaultWithVite<RouteHandler<any, any, any>>(vite, resolvedPath);
         };
 
-        const { routes } = versoConfig;
+        const { routes } = resolvedVersoConfig;
 
         const resolver = new Resolver(routes, getRouteHandler, globalMiddleware);
 
@@ -427,7 +428,7 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
         const {
           settings: serverSettings,
           interceptorsPath: serverInterceptorsPath,
-        } = fillServerConfig(versoConfig.server);
+        } = resolvedVersoConfig.server;
 
         const serverInterceptorsResolvedPath = serverInterceptorsPath ?
           path.resolve(resolvedRootDir!, serverInterceptorsPath)

@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {fillClientSettings, fillServerConfig, type VersoConfig} from '../core/config';
 import {VERSO_ENTRY} from './paths';
 import type {ServerFactory} from '@verso-js/contract';
+import type {ResolvedVersoConfig} from '../core/config';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -16,17 +16,18 @@ export interface EntrypointGenerator {
 
 export function createEntrypointGenerator(
   baseImportPath: string,
-  versoConfig: VersoConfig,
+  versoConfig: ResolvedVersoConfig,
 ): EntrypointGenerator {
 
-  const { routes, middleware, server: unfilledServerConfig, client: unfilledClientSettings } = versoConfig;
+  const { routes, middlewarePath, client, server } = versoConfig;
+  const middlewareResolvedPath = middlewarePath ?
+    path.resolve(baseImportPath, middlewarePath) : null;
+
+  const { settings: clientSettings } = client;
   const {
     settings: serverSettings,
     interceptorsPath: serverInterceptorsPath,
-  } = fillServerConfig(unfilledServerConfig)
-  const clientSettings = fillClientSettings(unfilledClientSettings);
-  const middlewareResolvedPath = middleware ?
-    path.resolve(baseImportPath, middleware) : null;
+  } = server;
 
   return {
     generateClientEntrypoint(): string {

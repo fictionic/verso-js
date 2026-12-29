@@ -1,12 +1,12 @@
 import path from 'node:path';
 import {describe, test, expect} from 'vitest';
 import {createEntrypointGenerator} from '../build/entrypoint';
-import type {VersoConfig} from '../core/config';
+import {resolveConfig, type VersoConfig} from '../core/config';
 
 const ROOT = path.resolve('/app');
 
 function serverEntry(server: VersoConfig['server']): string {
-  return createEntrypointGenerator(ROOT, {server, routes: {}}).generateServerEntrypoint();
+  return createEntrypointGenerator(ROOT, resolveConfig({server, routes: {}})).generateServerEntrypoint();
 }
 
 // the settings object that the entry passes to createServerFactory
@@ -41,7 +41,7 @@ describe('generateServerEntrypoint interceptors', () => {
 
 describe('entrypoint middleware', () => {
   const generator = (middleware?: string) =>
-    createEntrypointGenerator(ROOT, {middleware, routes: {}});
+    createEntrypointGenerator(ROOT, resolveConfig({middleware, routes: {}}));
 
   test.each([
     ['server', (middleware?: string) => generator(middleware).generateServerEntrypoint()],

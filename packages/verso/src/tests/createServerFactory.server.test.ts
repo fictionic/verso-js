@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { ClientManifest, ServerRuntime } from '@verso-js/contract';
 import { createServerFactory } from '../build/createServerFactory';
 import { CLIENT_BUNDLE_URL_PREFIX } from '../build/paths';
-import { fillServerSettings } from '../core/config';
+import { fillServerSettings } from '../core/config/server';
 import type { ServerInterceptor } from '../core/server/interceptor';
 import { defineEndpoint } from '../core/common/handler/Endpoint';
 import { fetch } from '../core/common/fetch';

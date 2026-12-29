@@ -1,6 +1,6 @@
 import { describe, test, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { handleFailsafeTimeouts } from '../core/server/failsafe';
-import type { ServerSettings } from '../core/config';
+import type { FailsafeSettings } from '../core/config/server';
 import type { ComposableCtx, Next } from '../core/server/composable';
 
 function makeRequest(signal?: AbortSignal): Request {
@@ -16,11 +16,10 @@ function downstreamSignal(next: Mock<Next>): AbortSignal {
   return next.mock.calls[0]![0]!.request!.signal;
 }
 
-function makeSettings(ttfb: number, response: number): ServerSettings {
+function makeSettings(responseStart: number, responseEnd: number): FailsafeSettings {
   return {
-    fetchOrigin: 'request-host',
-    failsafeTtfbDeadlineMs: ttfb,
-    failsafeResponseDeadlineMs: response,
+    responseStartDeadlineMs: responseStart,
+    responseEndDeadlineMs: responseEnd,
   };
 }
 

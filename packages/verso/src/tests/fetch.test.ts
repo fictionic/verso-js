@@ -21,8 +21,10 @@ beforeEach(() => {
 function fullSettings(overrides?: Partial<ServerSettings>): ServerSettings {
   return {
     fetchOrigin: 'request-host',
-    failsafeTtfbDeadlineMs: 20_000,
-    failsafeResponseDeadlineMs: 20_000,
+    failsafe: {
+      responseStartDeadlineMs: 20_000,
+      responseEndDeadlineMs: 20_000,
+    },
     ...overrides,
   };
 }
