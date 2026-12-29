@@ -117,6 +117,8 @@ const pendingEntry = (): DehydratedCache[string][number] => ({
   data: { response: null, error: null, requesters: 1 },
 });
 
+let addEventListener: MockInstance<typeof window.addEventListener>;
+
 beforeEach(() => {
   document.body.innerHTML = '';
   document.head.innerHTML = '';
@@ -124,9 +126,17 @@ beforeEach(() => {
   hydrateRoot.mockReset();
   hydrateRoot.mockImplementation(() => ({ render: vi.fn(), unmount: vi.fn() }));
   nativeFetch.mockReset();
+  addEventListener = vi.spyOn(window, 'addEventListener');
 });
 
 afterEach(() => {
+  // hydrate() adds a popstate listener, and HistoryManager has no way to remove
+  // it. remove the listeners here, so a later popstate does not navigate the
+  // controllers of earlier tests. do this before restoreAllMocks, which clears
+  // the recorded calls.
+  for (const [type, listener] of addEventListener.mock.calls) {
+    window.removeEventListener(type, listener);
+  }
   vi.restoreAllMocks();
   // navigate tests change the url, and setupPipe reads it
   history.replaceState(null, '', '/');
@@ -779,19 +789,6 @@ describe('ClientController', () => {
     });
 
     describe('popstate', () => {
-      let addEventListener: MockInstance<typeof window.addEventListener>;
-
-      beforeEach(() => {
-        addEventListener = vi.spyOn(window, 'addEventListener');
-      });
-
-      // HistoryManager has no way to remove its popstate listener
-      afterEach(() => {
-        for (const [type, listener] of addEventListener.mock.calls) {
-          window.removeEventListener(type, listener);
-        }
-      });
-
       // hydrate() installs the popstate listener
       async function hydrated() {
         const { controller, resolveRoute } = makeNavController();
