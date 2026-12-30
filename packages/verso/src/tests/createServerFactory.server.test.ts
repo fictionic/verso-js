@@ -102,6 +102,31 @@ describe('interceptors', () => {
     expect(record).not.toHaveBeenCalled();
   });
 
+  test('an interceptor does not run for a cross-site POST', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const record = vi.fn<ServerInterceptor>((_ctx, next) => next());
+
+    const res = await serverWith([record]).serve(new Request(bundleUrl, {
+      method: 'POST',
+      headers: { 'sec-fetch-site': 'cross-site', origin: 'https://evil.example.com' },
+    }), { ip: null });
+
+    expect(res.status).toBe(403);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  test('behind a trusted proxy, a POST from the public origin passes cross-origin protection', async () => {
+    const record = vi.fn<ServerInterceptor>((_ctx, next) => next());
+    const server = serverWith([record], 1);
+
+    await server.serve(new Request('http://10.0.0.5:8080/x', {
+      method: 'POST',
+      headers: { 'x-forwarded-host': HOST, 'x-forwarded-proto': 'https', origin: `https://${HOST}` },
+    }), { ip: null });
+
+    expect(record).toHaveBeenCalled();
+  });
+
   test('an interceptor gets the ip from the runtime', async () => {
     const seen: (string | null)[] = [];
     const record: ServerInterceptor = (ctx, next) => {
@@ -143,11 +168,11 @@ describe('interceptors', () => {
     expect(consoleError).toHaveBeenCalled();
   });
 
-  function loopbackServer(numTrustedProxies: number, interceptor: ServerInterceptor) {
+  function loopbackServer(numTrustedProxies: number, interceptor: ServerInterceptor, innerMethod = 'GET') {
     return createServerFactory({
       routes: {
         Outer: { path: '/outer', handler: 'Outer' },
-        Inner: { path: '/inner', handler: 'Inner' },
+        Inner: { path: '/inner', handler: 'Inner', method: innerMethod },
       },
       middleware: [],
       routeHandlers: {
@@ -155,7 +180,7 @@ describe('interceptors', () => {
           let inner: Promise<string>;
           return {
             getRouteDirective: () => {
-              inner = fetch('/inner').then((res) => res.text());
+              inner = fetch('/inner', { method: innerMethod }).then((res) => res.text());
               return { kind: 'ok' };
             },
             getContentType: () => 'text/plain',
@@ -208,6 +233,14 @@ describe('interceptors', () => {
       ['/outer', '198.51.100.7'],
       ['/inner', '198.51.100.7'],
     ]);
+  });
+
+  test('a loopback POST passes cross-origin protection', async () => {
+    const server = loopbackServer(0, (_ctx, next) => next(), 'POST');
+
+    const res = await server.serve(new Request(`https://${HOST}/outer`), { ip: null });
+
+    expect(await res.text()).toBe('inner');
   });
 
   test('an interceptor runs before bundle serving, and can respond in its place', async () => {

@@ -2,6 +2,7 @@ import {runWithServerRLS} from "../common/RequestLocalStorage";
 import type {ServerSettings} from "../config";
 import type {Resolver} from "../common/resolver";
 import {resolvePublicRequest} from "./resolvePublicRequest";
+import {crossOriginProtection} from "./crossOriginProtection";
 import {serveResponse} from "./serveResponse";
 import {handleFailsafeTimeouts} from "./failsafe";
 import type {ClientManifest, Serve, Server} from "@verso-js/contract";
@@ -45,6 +46,9 @@ export const composeServer: ComposeServer = ({
       handleFailsafeTimeouts(settings.failsafe),
       // then set the Request's url property based on headers
       resolvePublicRequest(deployment),
+      // then reject cross-origin requests (CSRF). this must come after
+      // resolvePublicRequest, because it compares against the public origin
+      crossOriginProtection(settings.csrf),
       // then run any user-defined server interceptors
       ...resolvedInterceptors,
       // then handle serving bundles/etc (depends on dev vs prod)

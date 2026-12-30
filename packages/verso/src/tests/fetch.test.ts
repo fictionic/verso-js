@@ -3,7 +3,7 @@ import type { Serve } from '@verso-js/contract';
 import { Fetch, setFetchInterceptor } from '../core/common/fetch/Fetch';
 import { nativeFetch } from '../core/common/fetch/nativeFetch';
 import type { DehydratedCache } from '../core/common/fetch/cache';
-import type { ServerSettings } from '../core/config';
+import { fillServerSettings, type ServerSettings } from '../core/config/server';
 import { ServerCookies } from '../core/server/ServerCookies';
 import { initAbort } from '../core/common/abort';
 import { testWithRLS } from '../userland/testing/rls';
@@ -19,14 +19,7 @@ beforeEach(() => {
 });
 
 function fullSettings(overrides?: Partial<ServerSettings>): ServerSettings {
-  return {
-    fetchOrigin: 'request-host',
-    failsafe: {
-      responseStartDeadlineMs: 20_000,
-      responseEndDeadlineMs: 20_000,
-    },
-    ...overrides,
-  };
+  return fillServerSettings(overrides);
 }
 
 function loopbackStub(): Mock<Serve> {

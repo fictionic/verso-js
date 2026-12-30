@@ -33,6 +33,15 @@ export type ServerSettings = {
    * Default values will be used if omitted.
    */
   failsafe: FailsafeSettings;
+  /**
+   * Protection against cross-site request forgery (CSRF).
+   *
+   * Verso rejects an unsafe browser request (POST, PUT, PATCH, DELETE, etc.)
+   * with a 403 if its Sec-Fetch-Site header is 'same-site' or 'cross-site', or
+   * if its Origin header is not the public origin. Note that a subdomain is a
+   * different origin.
+   */
+  csrf: CsrfSettings;
 };
 
 export type FetchOrigin = 'request-host' | 'loopback';
@@ -60,6 +69,45 @@ export type FailsafeSettings = {
   responseEndDeadlineMs: number;
 };
 
+export type CsrfSettings = {
+  /**
+   * Origins that can send cross-origin requests with unsafe methods. Each entry
+   * must be an exact origin, for example 'https://appleid.apple.com', with no
+   * path.
+   *
+   * Default: [].
+   */
+  trustedOrigins: string[];
+  /**
+   * Requests that skip CSRF protection, so that any origin can send
+   * them. `path` uses the same syntax as RouteConfig. With no `method`, the
+   * entry matches all methods.
+   *
+   * If you know the origin that sends the request, add it to `trustedOrigins`
+   * instead. Use this only for an endpoint that a third party posts to from
+   * the browser, when you cannot list the third party's origin:
+   * - The browser sends `Origin: null`. This happens when the third party's
+   *   page has `Referrer-Policy: no-referrer`, or when the POST comes through
+   *   a cross-origin redirect. `trustedOrigins` accepts only origins with a
+   *   scheme and host, so it cannot contain 'null'. This is deliberate: any
+   *   page can send `Origin: null` from a sandboxed iframe.
+   * - The origins are not known in advance; for example, 3-D Secure payment
+   *   callbacks, which come from each card issuer, or SAML login with identity
+   *   providers that your customers configure.
+   *
+   * The code that handles these requests must protect itself, for example
+   * with the OAuth `state` param or the SAML signature.
+   *
+   * Default: [].
+   */
+  insecureBypassPatterns: InsecureBypassPattern[];
+};
+
+export type InsecureBypassPattern = {
+  path: string;
+  method?: string | string[];
+};
+
 /**
  * Server configuration that is only relevant at build-time.
  */
@@ -85,6 +133,10 @@ const DEFAULT_SERVER_SETTINGS: ServerSettings = {
   failsafe: {
     responseStartDeadlineMs: 20_000,
     responseEndDeadlineMs: 20_000,
+  },
+  csrf: {
+    trustedOrigins: [],
+    insecureBypassPatterns: [],
   },
 };
 
