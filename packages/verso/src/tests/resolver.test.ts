@@ -397,6 +397,27 @@ describe('Resolver', () => {
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('proxy route does not exist'));
     });
 
+    test('proxy to a route with a lowercase method in its config -> resolves the target route', async () => {
+      const routes: RoutesMap = {
+        a: { path: '/a', handler: 'A', method: 'POST' },
+        b: { path: '/b', handler: 'B', method: 'post' },
+      };
+      const aHandler = definePage(() => ({
+        getRouteDirective: () => ({ kind: 'proxy', routeName: 'b' }),
+        getElements: () => [],
+      }));
+      const bHandler = definePage(() => ({
+        getRouteDirective: () => ({ kind: 'ok' }),
+        getElements: () => [],
+      }));
+      const handlers: Record<string, AnyDef> = { a: aHandler, b: bHandler };
+      const resolver = new Resolver(routes, (name) => handlers[name] ?? null, []);
+      const res = await withRLS(() => resolver.resolveRoute(makeRequest('/a', 'POST')));
+      expect(res.kind).toBe('response');
+      if (res.kind !== 'response') return;
+      expect(res.routeName).toBe('b');
+    });
+
     test('proxy to a route that does not accept the request method -> kind: error, logs error', async () => {
       const routes: RoutesMap = {
         a: { path: '/a', handler: 'A', method: 'POST' },

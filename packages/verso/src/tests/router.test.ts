@@ -79,6 +79,16 @@ describe('Router', () => {
     expect(router.matchRoute('/about', 'Get')).not.toBeNull();
   });
 
+  test('a lowercase method in the route config matches', () => {
+    const routes: RoutesMap = {
+      submit: { path: '/submit', handler: 'SubmitHandler', method: 'post' },
+      form: { path: '/form', handler: 'FormHandler', method: ['get', 'put'] },
+    };
+    const router = createRouter(routes);
+    expect(router.matchRoute('/submit', 'POST')).not.toBeNull();
+    expect(router.matchRoute('/form', 'PUT')).not.toBeNull();
+  });
+
   test('empty routes map returns null on any path', () => {
     const routes: RoutesMap = {};
     const router = createRouter(routes);

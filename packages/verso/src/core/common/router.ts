@@ -45,6 +45,7 @@ export function createRouter(routes: RoutesMap): Router {
 const DEFAULT_METHOD = 'GET';
 
 export function routeAcceptsMethod(route: RouteConfig, method: string) {
-  const acceptedMethods = ensureArray(route.method ?? DEFAULT_METHOD);
+  const acceptedMethods = ensureArray(route.method ?? DEFAULT_METHOD)
+    .map(m => m.toUpperCase());
   return acceptedMethods.includes(method.toUpperCase());
 }
