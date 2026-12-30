@@ -49,18 +49,40 @@ describe("serveResponse envelope", () => {
       expect(response.headers.get("Location")).toBe("/elsewhere");
     });
 
-    test("a handler's getHeaders does NOT ride a redirect", async () => {
-      // page headers are for the rendered body. For example, a cacheable
-      // Cache-Control on a 302 would poison the redirect in caches.
+    test("a handler's getHeaders rides a redirect", async () => {
       const page = definePage(() => ({
         getRouteDirective: () => ({kind: "redirect", code: 302, location: "/login"}),
-        getHeaders: () => new Headers({"Cache-Control": "public, max-age=300"}),
+        getHeaders: () => new Headers({"Cache-Control": "no-store"}),
         getElements: () => [],
       }));
       const response = await run(req(), routes, page);
       expect(response.status).toBe(302);
       expect(response.headers.get("Location")).toBe("/login");
-      expect(response.headers.get("Cache-Control")).toBeNull();
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    });
+
+    test("a redirect replaces a Location from getHeaders, and warns", async () => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const page = definePage(() => ({
+        getRouteDirective: () => ({kind: "redirect", code: 302, location: "/login"}),
+        getHeaders: () => new Headers({"Location": "/other"}),
+        getElements: () => [],
+      }));
+      const response = await run(req(), routes, page);
+      expect(response.headers.get("Location")).toBe("/login");
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("Location"));
+    });
+
+    test("a status directive keeps a Location from getHeaders (201 Created)", async () => {
+      const endpoint = defineEndpoint(() => ({
+        getRouteDirective: () => ({kind: "status", code: 201}),
+        getHeaders: () => new Headers({"Location": "/items/7"}),
+        getContentType: () => "application/json",
+        getResponseData: () => "{}",
+      }));
+      const response = await run(req(), routes, endpoint);
+      expect(response.status).toBe(201);
+      expect(response.headers.get("Location")).toBe("/items/7");
     });
   });
 
@@ -204,37 +226,42 @@ describe("serveResponse envelope", () => {
   });
 
   describe("Non-2XX bodies", () => {
-    test("404 page resolved without a handler (hasBody false) -> bare response, null body", async () => {
+    test("404 page status directive -> the full page streams", async () => {
       const page = definePage(() => ({
-        getRouteDirective: () => ({kind: "status", code: 404, hasBody: false}),
-        getElements: () => [],
-      }));
-      const response = await run(req(), routes, page);
-      expect(response.status).toBe(404);
-      expect(response.body).toBeNull();
-    });
-
-    test("404 page resolved with hasBody: true -> handler attached, full page streams", async () => {
-      const page = definePage(() => ({
-        getRouteDirective: () => ({kind: "status", code: 404, hasBody: true}),
+        getRouteDirective: () => ({kind: "status", code: 404}),
         getElements: () => [<div>not found</div>],
       }));
       const response = await run(req(), routes, page);
       expect(response.status).toBe(404);
-      expect(response.body).not.toBeNull();
       const body = await responseBodyAsString(response);
       expect(body).toContain("<!DOCTYPE html>");
       expect(parseHtml(body).querySelector("div[data-verso-root]")?.textContent).toBe("not found");
     });
 
-    test("500 page resolved without a handler -> bare response, null body", async () => {
+    test("404 endpoint status directive -> the endpoint data is the body", async () => {
+      const endpoint = defineEndpoint(() => ({
+        getRouteDirective: () => ({kind: "status", code: 404}),
+        getContentType: () => "application/json",
+        getResponseData: () => '{"error":"not found"}',
+      }));
+      const response = await run(req(), routes, endpoint);
+      expect(response.status).toBe(404);
+      expect(await responseBodyAsString(response)).toBe('{"error":"not found"}');
+    });
+  });
+
+  describe("Statuses that forbid a body", () => {
+    test.each([204, 205, 304])("page status %i -> handler headers, no body, no Content-Type", async (code) => {
       const page = definePage(() => ({
-        getRouteDirective: () => ({kind: "status", code: 500, hasBody: false}),
-        getElements: () => [],
+        getRouteDirective: () => ({kind: "status", code}),
+        getHeaders: () => new Headers({"Cache-Control": "no-store"}),
+        getElements: () => [<div>unused</div>],
       }));
       const response = await run(req(), routes, page);
-      expect(response.status).toBe(500);
+      expect(response.status).toBe(code);
       expect(response.body).toBeNull();
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      expect(response.headers.get("Content-Type")).toBeNull();
     });
   });
 });

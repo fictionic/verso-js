@@ -1,7 +1,6 @@
 import { describe, test, expect, vi, afterEach } from 'vitest';
 import { Resolver } from '../core/common/resolver';
 import { definePage } from '../core/common/handler/Page';
-import { defineEndpoint } from '../core/common/handler/Endpoint';
 import { defineMiddleware } from '../core/common/handler/Middleware';
 import type { RoutesMap } from '../core/config';
 import type { RouteHandlerDefinition, RouteHandlerType } from '../core/common/handler/RouteHandler';
@@ -121,7 +120,7 @@ describe('Resolver', () => {
           const { id } = ctx.getRoute().params as { id: string };
           return id === '42'
             ? { kind: 'ok' }
-            : { kind: 'status', code: 404, hasBody: false };
+            : { kind: 'status', code: 404 };
         },
         getElements: () => [],
       }));
@@ -155,7 +154,7 @@ describe('Resolver', () => {
     test('non-redirect status directive -> statusCode propagates, no redirect location', async () => {
       const routes: RoutesMap = { p: { path: '/p', handler: 'H' } };
       const handler = definePage(() => ({
-        getRouteDirective: () => ({ kind: 'status', code: 503, hasBody: false }),
+        getRouteDirective: () => ({ kind: 'status', code: 503 }),
         getElements: () => [],
       }));
       const resolver = new Resolver(routes, () => handler, []);
@@ -167,7 +166,7 @@ describe('Resolver', () => {
     });
 
     test.each([301, 302, 303, 307, 308] as const)(
-      'redirect directive (code %i) -> statusCode and redirectLocation propagate, no handler',
+      'redirect directive (code %i) -> statusCode and redirectLocation propagate',
       async (code) => {
         const routes: RoutesMap = { r: { path: '/r', handler: 'H' } };
         const handler = definePage(() => ({
@@ -180,115 +179,20 @@ describe('Resolver', () => {
         if (res.kind !== 'response') return;
         expect(res.statusCode).toBe(code);
         expect(res.redirectLocation).toBe('/dest');
-        expect(res.handler).toBeUndefined();
-      },
-    );
-  });
-
-  describe('Handler attachment (hasBody logic)', () => {
-    test("{ kind: 'ok' } page -> handler present", async () => {
-      const routes: RoutesMap = { p: { path: '/p', handler: 'H' } };
-      const handler = definePage(() => ({
-        getRouteDirective: () => ({ kind: 'ok' }),
-        getElements: () => [],
-      }));
-      const resolver = new Resolver(routes, () => handler, []);
-      const res = await withRLS(() => resolver.resolveRoute(makeRequest('/p')));
-      expect(res.kind).toBe('response');
-      if (res.kind !== 'response') return;
-      expect(res.handler).toBeDefined();
-    });
-
-    test('status directive with hasBody: false -> handler is undefined', async () => {
-      const routes: RoutesMap = { p: { path: '/p', handler: 'H' } };
-      const handler = definePage(() => ({
-        getRouteDirective: () => ({ kind: 'status', code: 404, hasBody: false }),
-        getElements: () => [],
-      }));
-      const resolver = new Resolver(routes, () => handler, []);
-      const res = await withRLS(() => resolver.resolveRoute(makeRequest('/p')));
-      expect(res.kind).toBe('response');
-      if (res.kind !== 'response') return;
-      expect(res.handler).toBeUndefined();
-    });
-
-    test('status directive with hasBody: true -> handler present', async () => {
-      const routes: RoutesMap = { p: { path: '/p', handler: 'H' } };
-      const handler = definePage(() => ({
-        getRouteDirective: () => ({ kind: 'status', code: 404, hasBody: true }),
-        getElements: () => [],
-      }));
-      const resolver = new Resolver(routes, () => handler, []);
-      const res = await withRLS(() => resolver.resolveRoute(makeRequest('/p')));
-      expect(res.kind).toBe('response');
-      if (res.kind !== 'response') return;
-      expect(res.handler).toBeDefined();
-    });
-
-    test('endpoint follows hasBody too: status with hasBody: true -> handler present, type endpoint', async () => {
-      const routes: RoutesMap = { e: { path: '/e', handler: 'H' } };
-      const handler = defineEndpoint(() => ({
-        getRouteDirective: () => ({ kind: 'status', code: 404, hasBody: true }),
-        getContentType: () => 'application/json',
-        getResponseData: () => '{"error":"not found"}',
-      }));
-      const resolver = new Resolver(routes, () => handler, []);
-      const res = await withRLS(() => resolver.resolveRoute(makeRequest('/e')));
-      expect(res.kind).toBe('response');
-      if (res.kind !== 'response') return;
-      expect(res.handler).toBeDefined();
-      expect(res.handler?.type).toBe('endpoint');
-    });
-
-    test('endpoint status with hasBody: false -> handler is undefined', async () => {
-      const routes: RoutesMap = { e: { path: '/e', handler: 'H' } };
-      const handler = defineEndpoint(() => ({
-        getRouteDirective: () => ({ kind: 'status', code: 404, hasBody: false }),
-        getContentType: () => 'application/json',
-        getResponseData: () => '{"error":"not found"}',
-      }));
-      const resolver = new Resolver(routes, () => handler, []);
-      const res = await withRLS(() => resolver.resolveRoute(makeRequest('/e')));
-      expect(res.kind).toBe('response');
-      if (res.kind !== 'response') return;
-      expect(res.handler).toBeUndefined();
-    });
-  });
-
-  describe('Body & redirect guards', () => {
-    test.each([204, 304, 100] as const)(
-      'body-prohibited status %i with hasBody: true -> warns and drops the handler',
-      async (code) => {
-        const routes: RoutesMap = { p: { path: '/p', handler: 'H' } };
-        const handler = definePage(() => ({
-          getRouteDirective: () => ({ kind: 'status', code, hasBody: true }),
-          getElements: () => [],
-        }));
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        const resolver = new Resolver(routes, () => handler, []);
-        const res = await withRLS(() => resolver.resolveRoute(makeRequest('/p')));
-        expect(res.kind).toBe('response');
-        if (res.kind !== 'response') return;
-        expect(res.statusCode).toBe(code);
-        expect(res.handler).toBeUndefined();
-        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('cannot carry a body'));
       },
     );
 
-    test('status directive carrying a redirect code -> warns, no redirect location', async () => {
+    test('status directive carrying a redirect code -> kind: error with a cause', async () => {
       const routes: RoutesMap = { p: { path: '/p', handler: 'H' } };
       const handler = definePage(() => ({
-        getRouteDirective: () => ({ kind: 'status', code: 302, hasBody: false }),
+        getRouteDirective: () => ({ kind: 'status', code: 302 }),
         getElements: () => [],
       }));
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const resolver = new Resolver(routes, () => handler, []);
       const res = await withRLS(() => resolver.resolveRoute(makeRequest('/p')));
-      expect(res.kind).toBe('response');
-      if (res.kind !== 'response') return;
-      expect(res.statusCode).toBe(302);
-      expect(res.redirectLocation).toBeUndefined();
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('redirect code'));
+      expect(res.kind).toBe('error');
+      if (res.kind !== 'error') return;
+      expect(res.cause).toHaveProperty('message', expect.stringContaining('redirect code'));
     });
   });
 
@@ -331,7 +235,7 @@ describe('Resolver', () => {
           const { id } = ctx.getRoute().params as { id?: string };
           return id === '7'
             ? { kind: 'ok' }
-            : { kind: 'status', code: 404, hasBody: false };
+            : { kind: 'status', code: 404 };
         },
         getElements: () => [],
       }));
@@ -489,7 +393,7 @@ describe('Resolver', () => {
       const rewriteMiddleware = defineMiddleware('all', () => ({
         getRouteDirective: async (next) => {
           await next();
-          return { kind: 'status', code: 418, hasBody: false };
+          return { kind: 'status', code: 418 };
         },
       }));
       const resolver = new Resolver(routes, () => handler, [rewriteMiddleware]);
@@ -506,7 +410,7 @@ describe('Resolver', () => {
         getElements: () => [],
       }));
       const shortCircuitMiddleware = defineMiddleware('all', () => ({
-        getRouteDirective: (_next) => ({ kind: 'status', code: 503, hasBody: false }),
+        getRouteDirective: (_next) => ({ kind: 'status', code: 503 }),
       }));
       const resolver = new Resolver(routes, () => handler, [shortCircuitMiddleware]);
       const res = await withRLS(() => resolver.resolveRoute(makeRequest('/p')));

@@ -5,16 +5,11 @@ import type {AnyStandardizedHandler, RouteDirective, RouteHandlerDefinition, Rou
 import {createRouter, routeAcceptsMethod, type RouteMatch, type Router} from "./router";
 import type {MaybePromise} from "../../util/promise";
 import {VersoRequest} from "./VersoRequest";
-import {isRedirectStatus} from "./redirect";
+import {isRedirectStatus} from "./httpStatusUtil";
 import {MAX_RECURSIVE_DEPTH} from "./constants";
 import {getRLS} from "./RequestLocalStorage";
 import {exhaustive} from "../../util/invariant";
 import {Fetch} from "./fetch/Fetch";
-
-// Statuses that must not carry a message body per HTTP (RFC 9110): 1xx, 204, 205, 304.
-function statusForbidsBody(code: number): boolean {
-  return (code >= 100 && code < 200) || code === 204 || code === 205 || code === 304;
-}
 
 const RLS = getRLS<{
   proxyDepth: number;
@@ -29,8 +24,8 @@ export type RouteResolution = {
   kind: 'response';
   routeName: string;
   statusCode: number;
+  handler: AnyStandardizedHandler;
   redirectLocation?: string;
-  handler?: AnyStandardizedHandler;
 };
 
 export type GetRouteHandler = (routeName: string) => MaybePromise<RouteHandlerDefinition<RouteHandlerType, any, any> | null>;
@@ -92,24 +87,24 @@ export class Resolver {
           kind: 'response',
           routeName: route.routeName,
           statusCode: code,
+          handler: chain,
           redirectLocation: location,
         };
       }
       case 'status': {
-        const { code, hasBody } = directive;
+        const { code } = directive;
         if (isRedirectStatus(code)) {
-          console.warn(`[verso] status directive used redirect code ${code}; use { kind: 'redirect', location } instead. No Location header will be sent.`);
-        }
-        let useHandler = hasBody;
-        if (useHandler && statusForbidsBody(code)) {
-          console.warn(`[verso] status ${code} cannot carry a body; ignoring hasBody: true`);
-          useHandler = false;
+          const cause = new Error(`[verso] status directive used redirect code ${code}; use { kind: 'redirect', location } instead.`);
+          return {
+            kind: 'error',
+            cause,
+          };
         }
         return {
           kind: 'response',
           routeName: route.routeName,
           statusCode: code,
-          handler: useHandler ? chain : undefined,
+          handler: chain,
         };
       }
       case 'proxy': {

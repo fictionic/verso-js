@@ -137,7 +137,7 @@ describe('ClientNavigationManager', () => {
       // same-origin is relative to the jsdom location
       const redirectLocation = new URL('/new', window.location.origin).href;
       resolveRoute
-        .mockResolvedValueOnce({ kind: 'response', routeName: 'old', statusCode: 302, redirectLocation })
+        .mockResolvedValueOnce({ kind: 'response', routeName: 'old', statusCode: 302, redirectLocation, handler: stubPage(() => []) })
         .mockResolvedValueOnce(makeResolution('new'));
       const commit = vi.fn(async () => {});
       await manager.requestNavigation(makeStart('http://localhost/old'), commit);
@@ -155,7 +155,7 @@ describe('ClientNavigationManager', () => {
     test('follows a cross-origin redirect by setting the window location, without commit or revert', async () => {
       const info = vi.spyOn(console, 'info').mockImplementation(() => {});
       const redirectLocation = 'https://other.example.com/x';
-      resolveRoute.mockResolvedValueOnce({ kind: 'response', routeName: 'old', statusCode: 302, redirectLocation });
+      resolveRoute.mockResolvedValueOnce({ kind: 'response', routeName: 'old', statusCode: 302, redirectLocation, handler: stubPage(() => []) });
       const commit = vi.fn(async () => {});
       // never settles; the browser leaves the page
       void manager.requestNavigation(makeStart('http://localhost/old'), commit);
@@ -170,7 +170,7 @@ describe('ClientNavigationManager', () => {
       const info = vi.spyOn(console, 'info').mockImplementation(() => {});
       const redirectLocation = 'https://other.example.com/download';
       resolveRoute
-        .mockResolvedValueOnce({ kind: 'response', routeName: 'old', statusCode: 302, redirectLocation })
+        .mockResolvedValueOnce({ kind: 'response', routeName: 'old', statusCode: 302, redirectLocation, handler: stubPage(() => []) })
         .mockResolvedValueOnce(makeResolution('b'));
       const navA = manager.requestNavigation(makeStart('http://localhost/old'), vi.fn(async () => {}));
       await vi.waitFor(() => expect(setWindowLocation).toHaveBeenCalledWith(redirectLocation));
@@ -189,7 +189,7 @@ describe('ClientNavigationManager', () => {
       resolveRoute.mockImplementation(async () => {
         // guard so a broken depth check fails the test instead of hanging it
         if (++calls > 100) throw new Error('runaway redirect loop');
-        return { kind: 'response', routeName: 'loop', statusCode: 302, redirectLocation };
+        return { kind: 'response', routeName: 'loop', statusCode: 302, redirectLocation, handler: stubPage(() => []) };
       });
       const commit = vi.fn(async () => {});
       await expect(
@@ -204,7 +204,7 @@ describe('ClientNavigationManager', () => {
       ['a resolver error', async () => { throw new Error('boom'); }, 'boom'],
       ['no route match', async () => ({ kind: 'not-found' }), 'no route matched'],
       ['a resolution error', async () => ({ kind: 'error', cause: new Error('boom') }), 'Error during route resolution'],
-      ['a response with no handler', async () => ({ kind: 'response', routeName: 'x', statusCode: 200 }), 'no page handler'],
+      ['a status that forbids a body', async () => ({ kind: 'response', routeName: 'x', statusCode: 204, handler: stubPage(() => []) }), 'has no contents'],
       ['an endpoint', async () => ({ kind: 'response', routeName: 'x', statusCode: 200, handler: stubEndpoint() }), 'only supports page handlers'],
     ])('%s rejects and reverts to the previous idle state', async (_, resolve, message) => {
       const before = manager.getState();
@@ -418,7 +418,7 @@ describe('ClientNavigationManager', () => {
         const path = new URL(req.url).pathname;
         if (path === '/a') {
           await gateA.promise; // A's app code settles after B aborted A
-          return { kind: 'response', routeName: 'a', statusCode: 302, redirectLocation };
+          return { kind: 'response', routeName: 'a', statusCode: 302, redirectLocation, handler: stubPage(() => []) };
         }
         return makeResolution(path);
       });

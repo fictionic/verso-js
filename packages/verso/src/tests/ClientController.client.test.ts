@@ -399,7 +399,7 @@ describe('ClientController', () => {
         vi.spyOn(console, 'info').mockImplementation(() => {}); // redirect log
         const { controller, resolveRoute } = makeControllerWithResolver();
         resolveRoute
-          .mockResolvedValueOnce({ kind: 'response', routeName: 'redirect', statusCode: 302, redirectLocation: '/elsewhere' })
+          .mockResolvedValueOnce({ kind: 'response', routeName: 'redirect', statusCode: 302, redirectLocation: '/elsewhere', handler: stubPage(() => []) })
           .mockResolvedValueOnce(homePage(() => []));
 
         await expect(controller.hydrate()).rejects.toThrow('resolved URL did not match current URL');
@@ -508,7 +508,7 @@ describe('ClientController', () => {
     }
 
     function redirectTo(redirectLocation: string): RouteResolution {
-      return { kind: 'response', routeName: 'redirect', statusCode: 302, redirectLocation };
+      return { kind: 'response', routeName: 'redirect', statusCode: 302, redirectLocation, handler: stubPage(() => []) };
     }
 
     // jsdom fires popstate for history.back() in a later task

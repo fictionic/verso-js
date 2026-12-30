@@ -59,11 +59,11 @@ describe('createHandlerChain', () => {
         getElements: () => NO_ELEMENTS,
       }));
       const mw = defineMiddleware('all', () => ({
-        getRouteDirective: (_next) => ({ kind: 'status' as const, code: 418, hasBody: false }),
+        getRouteDirective: (_next) => ({ kind: 'status' as const, code: 418 }),
       }));
       const chain = buildChain(def, [mw]);
 
-      expect(await chain.getRouteDirective()).toEqual({ kind: 'status', code: 418, hasBody: false });
+      expect(await chain.getRouteDirective()).toEqual({ kind: 'status', code: 418 });
       expect(handlerDirective).not.toHaveBeenCalled();
     });
 
@@ -107,12 +107,12 @@ describe('createHandlerChain', () => {
         getElements: () => els,
       }));
       const mw = defineMiddleware('all', () => ({
-        getRouteDirective: (_next) => ({ kind: 'status' as const, code: 503, hasBody: false }),
+        getRouteDirective: (_next) => ({ kind: 'status' as const, code: 503 }),
       }));
       const chain = buildChain(def, [mw]);
 
       expect(chain.getElements()).toBe(els);
-      expect(await chain.getRouteDirective()).toEqual({ kind: 'status', code: 503, hasBody: false });
+      expect(await chain.getRouteDirective()).toEqual({ kind: 'status', code: 503 });
     });
 
     test('middleware defining multiple methods wraps each one independently', async () => {
@@ -125,13 +125,13 @@ describe('createHandlerChain', () => {
       const mw = defineMiddleware('page', () => ({
         getRouteDirective: async (next) => {
           await next();
-          return { kind: 'status' as const, code: 201, hasBody: true };
+          return { kind: 'status' as const, code: 201 };
         },
         getTitle: async (next) => `${await next()}!`,
       }));
       const chain = buildChain(def, [mw]);
 
-      expect(await chain.getRouteDirective()).toEqual({ kind: 'status', code: 201, hasBody: true });
+      expect(await chain.getRouteDirective()).toEqual({ kind: 'status', code: 201 });
       expect(await chain.getTitle()).toBe('orig-title!');
     });
   });
@@ -144,7 +144,7 @@ describe('createHandlerChain', () => {
         getResponseData: () => 'body',
       }));
       const pageMw = defineMiddleware('page', () => ({
-        getRouteDirective: (_next) => ({ kind: 'status' as const, code: 418, hasBody: false }),
+        getRouteDirective: (_next) => ({ kind: 'status' as const, code: 418 }),
       }));
       const chain = buildChain(def, [pageMw]);
 
@@ -157,7 +157,7 @@ describe('createHandlerChain', () => {
         getElements: () => NO_ELEMENTS,
       }));
       const endpointMw = defineMiddleware('endpoint', () => ({
-        getRouteDirective: (_next) => ({ kind: 'status' as const, code: 418, hasBody: false }),
+        getRouteDirective: (_next) => ({ kind: 'status' as const, code: 418 }),
       }));
       const chain = buildChain(def, [endpointMw]);
 
@@ -166,7 +166,7 @@ describe('createHandlerChain', () => {
 
     test("scope 'all' middleware included in both page and endpoint chains", async () => {
       const allMw = defineMiddleware('all', () => ({
-        getRouteDirective: (_next) => ({ kind: 'status' as const, code: 418, hasBody: false }),
+        getRouteDirective: (_next) => ({ kind: 'status' as const, code: 418 }),
       }));
 
       const pageDef = definePage(() => ({
@@ -174,7 +174,7 @@ describe('createHandlerChain', () => {
         getElements: () => NO_ELEMENTS,
       }));
       const pageChain = buildChain(pageDef, [allMw]);
-      expect(await pageChain.getRouteDirective()).toEqual({ kind: 'status', code: 418, hasBody: false });
+      expect(await pageChain.getRouteDirective()).toEqual({ kind: 'status', code: 418 });
 
       const endpointDef = defineEndpoint(() => ({
         getRouteDirective: () => ({ kind: 'ok' }),
@@ -182,7 +182,7 @@ describe('createHandlerChain', () => {
         getResponseData: () => 'body',
       }));
       const endpointChain = buildChain(endpointDef, [allMw]);
-      expect(await endpointChain.getRouteDirective()).toEqual({ kind: 'status', code: 418, hasBody: false });
+      expect(await endpointChain.getRouteDirective()).toEqual({ kind: 'status', code: 418 });
     });
   });
 
@@ -441,13 +441,13 @@ describe('createHandlerChain', () => {
           try {
             return await next();
           } catch {
-            return { kind: 'status' as const, code: 500, hasBody: false };
+            return { kind: 'status' as const, code: 500 };
           }
         },
       }));
       const chain = buildChain(def, [mw]);
 
-      expect(await chain.getRouteDirective()).toEqual({ kind: 'status', code: 500, hasBody: false });
+      expect(await chain.getRouteDirective()).toEqual({ kind: 'status', code: 500 });
     });
   });
 });

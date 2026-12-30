@@ -8,6 +8,7 @@ import {getServerStash} from "./stash";
 import {initAbort} from "../common/abort";
 import {exhaustive} from "../../util/invariant";
 import type {Composable} from "./composable";
+import {statusForbidsBody} from "../common/httpStatusUtil";
 
 type Opts = {
   resolver: Resolver,
@@ -53,31 +54,46 @@ export function serveResponse({
         exhaustive(resolution);
     }
 
-    const { statusCode, redirectLocation: locationHeader, handler, routeName } = resolution;
+    const {
+      statusCode,
+      routeName,
+      handler,
+      redirectLocation,
+    } = resolution;
 
     getServerStash().routeName = routeName;
 
     const cookieHeaders = cookies.getResponseSetCookieHeaders();
     concatHeaders(cookieHeaders);
 
-    if (locationHeader) {
-      headers.append('Location', locationHeader);
-    }
+    const handlerHeaders = handler.getHeaders();
+    concatHeaders(handlerHeaders);
 
-    // response headers are locked in. any userland attempts to update them (either
-    // with cookies.ts or indirectly with a properly configured fetch) will fail loudly.
+    // response headers are locked in. any userland attempts to update them
+    // (either with cookies.ts or indirectly with a properly configured fetch)
+    // will fail loudly.
     getServerStash().headersLocked = true;
 
-    if (!handler) {
-      // non-2XX response
+    if (redirectLocation) {
+      if (headers.has('Location')) {
+        console.warn(`[verso] Replacing manually-added 'Location' header for redirect`);
+      }
+      headers.set('Location', redirectLocation);
+      // HTTP allows sending a response body with certain redirect statuses, but
+      // we don't support it, because why would you want to do that?
       return new Response(null, {
         status: statusCode,
         headers,
       });
     }
 
-    const handlerHeaders = handler.getHeaders();
-    concatHeaders(handlerHeaders);
+    if (statusForbidsBody(statusCode)) {
+      return new Response(null, {
+        status: statusCode,
+        headers,
+      });
+    }
+
     const { contentType, body } = await dispatchHandler(handler);
     headers.append('Content-Type', contentType);
     return new Response(body, {

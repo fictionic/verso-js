@@ -2,6 +2,7 @@ import {exhaustive} from "../../util/invariant";
 import {didAbort, getAbortPromise, initAbort} from "../common/abort";
 import {MAX_RECURSIVE_DEPTH} from "../common/constants";
 import type {StandardizedPage} from "../common/handler/Page";
+import {statusForbidsBody} from "../common/httpStatusUtil";
 import {startClientRLS} from "../common/RequestLocalStorage";
 import type {Resolver} from "../common/resolver";
 import {setWindowLocation} from "./location";
@@ -205,9 +206,14 @@ export class ClientNavigationManager {
         throw new Error('[verso] Failed to resolve route: no route matched the request');
       case 'error':
         throw new Error('[verso] Error during route resolution', { cause: resolution.cause });
-      case 'response':
+      case 'response': {
+        const { statusCode } = resolution;
+        if (statusForbidsBody(statusCode)) {
+          throw new Error(`[verso] Cannot navigate to route because it has no contents; returned HTTP status code ${statusCode}`);
+        }
         // logic continues below
         break;
+      }
       default:
         exhaustive(resolution);
     }
@@ -238,9 +244,6 @@ export class ClientNavigationManager {
         // the page, like a download or a 204
         return getAbortPromise();
       }
-    }
-    if (!handler) {
-      throw new Error('resolver returned success but with no page handler. did you forget to set hasBody?');
     }
     if (handler.type !== 'page') {
       throw new Error(`client-side navigation only supports page handlers, got ${handler.type}`);

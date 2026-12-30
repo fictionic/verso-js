@@ -2,7 +2,7 @@ import type {BaseConfig} from "./MiddlewareConfig";
 import type {MiddlewareDefinition, Scope} from "./Middleware";
 import type {RouteHandlerCtx} from "./RouteHandlerCtx";
 import type {MaybePromise} from "../../../util/promise";
-import type {RedirectStatusCode} from "../redirect";
+import type {RedirectStatusCode} from "../httpStatusUtil";
 import type {ParamData} from "path-to-regexp";
 import type {PageOptionalMethods, PageRequiredMethods} from "./Page";
 import type {EndpointRequiredMethods} from "./Endpoint";
@@ -21,7 +21,6 @@ export type RouteDirective = |
   {
     kind: 'status',
     code: number;
-    hasBody: boolean;
   } |
   {
     kind: 'redirect',
