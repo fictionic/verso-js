@@ -11,9 +11,9 @@ import {getRLS} from "./RequestLocalStorage";
 import {exhaustive} from "../../util/invariant";
 import {Fetch} from "./fetch/Fetch";
 
-// Statuses that must not carry a message body per HTTP (RFC 9110): 1xx, 204, 304.
+// Statuses that must not carry a message body per HTTP (RFC 9110): 1xx, 204, 205, 304.
 function statusForbidsBody(code: number): boolean {
-  return (code >= 100 && code < 200) || code === 204 || code === 304;
+  return (code >= 100 && code < 200) || code === 204 || code === 205 || code === 304;
 }
 
 const RLS = getRLS<{
