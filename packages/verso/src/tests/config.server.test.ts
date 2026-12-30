@@ -1,5 +1,27 @@
 import {describe, test, expect} from 'vitest';
+import {resolveConfig, type RouteConfig} from '../core/config';
 import {resolveServerConfig, fillServerSettings} from '../core/config/server';
+
+describe('resolveConfig route methods', () => {
+  // the casts stand in for a JS config, which tsc does not check
+  test.each([
+    ['a lowercase method', 'post'],
+    ['HEAD', 'HEAD'],
+    ['OPTIONS', 'OPTIONS'],
+    ['a bad method in an array', ['GET', 'TRACE']],
+  ])('%s throws', (_name, method) => {
+    const routes = {a: {path: '/a', handler: 'A', method: method as RouteConfig['method']}};
+    expect(() => resolveConfig({routes})).toThrow(`invalid method`);
+  });
+
+  test('valid methods and no method pass', () => {
+    const routes = {
+      a: {path: '/a', handler: 'A'},
+      b: {path: '/b', handler: 'B', method: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as RouteConfig['method']},
+    };
+    expect(() => resolveConfig({routes})).not.toThrow();
+  });
+});
 
 describe('resolveServerConfig', () => {
   test('keeps interceptors out of the settings', () => {

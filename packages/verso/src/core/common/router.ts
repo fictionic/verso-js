@@ -1,6 +1,6 @@
 import {match, type ParamData} from "path-to-regexp";
 import {ensureArray} from "../../util/array";
-import type {RouteConfig, RoutesMap} from "../config";
+import type {RoutableMethod, RouteConfig, RoutesMap} from "../config";
 
 export interface RouteMatch {
   routeName: string;
@@ -42,10 +42,9 @@ export function createRouter(routes: RoutesMap): Router {
   };
 }
 
-const DEFAULT_METHOD = 'GET';
+const DEFAULT_METHOD: RoutableMethod = 'GET';
 
 export function routeAcceptsMethod(route: RouteConfig, method: string) {
-  const acceptedMethods = ensureArray(route.method ?? DEFAULT_METHOD)
-    .map(m => m.toUpperCase());
-  return acceptedMethods.includes(method.toUpperCase());
+  const acceptedMethods = ensureArray(route.method ?? DEFAULT_METHOD);
+  return (acceptedMethods as readonly string[]).includes(method.toUpperCase());
 }

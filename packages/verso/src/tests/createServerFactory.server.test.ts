@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import type { ClientManifest, ServerRuntime } from '@verso-js/contract';
 import { createServerFactory } from '../build/createServerFactory';
 import { CLIENT_BUNDLE_URL_PREFIX } from '../build/paths';
+import type { RoutableMethod } from '../core/config';
 import { fillServerSettings } from '../core/config/server';
 import type { ServerInterceptor } from '../core/server/interceptor';
 import { defineEndpoint } from '../core/common/handler/Endpoint';
@@ -168,7 +169,7 @@ describe('interceptors', () => {
     expect(consoleError).toHaveBeenCalled();
   });
 
-  function loopbackServer(numTrustedProxies: number, interceptor: ServerInterceptor, innerMethod = 'GET') {
+  function loopbackServer(numTrustedProxies: number, interceptor: ServerInterceptor, innerMethod: RoutableMethod = 'GET') {
     return createServerFactory({
       routes: {
         Outer: { path: '/outer', handler: 'Outer' },
