@@ -20,16 +20,18 @@ const RLS = getRLS<{
   proxyDepth: number;
 }>();
 
-export type RouteResolution = |
-  { kind: 'not-found' } |
-  { kind: 'error' } |
-  {
-    kind: 'response';
-    routeName: string;
-    statusCode: number;
-    redirectLocation?: string;
-    handler?: AnyStandardizedHandler;
-  };
+export type RouteResolution = {
+  kind: 'not-found';
+} | {
+  kind: 'error';
+  cause: unknown;
+} | {
+  kind: 'response';
+  routeName: string;
+  statusCode: number;
+  redirectLocation?: string;
+  handler?: AnyStandardizedHandler;
+};
 
 export type GetRouteHandler = (routeName: string) => MaybePromise<RouteHandlerDefinition<RouteHandlerType, any, any> | null>;
 
@@ -56,8 +58,8 @@ export class Resolver {
     const handler = await this.getRouteHandler(routeName);
     if (!handler) {
       // we don't expect this to happen. this would be a bug in verso.
-      console.error(`[verso] no handler for route ${routeName}`);
-      return { kind: 'error' };
+      const cause = new Error(`[verso] no handler for route ${routeName}`);
+      return { kind: 'error', cause };
     }
 
     // we're about to run app code for the first time. prevent calling fetch()
@@ -73,9 +75,8 @@ export class Resolver {
     let directive: RouteDirective;
     try {
       directive = await chain.getRouteDirective();
-    } catch (err) {
-      console.error('[verso] error during getRouteDirective', err);
-      return { kind: 'error' };
+    } catch (cause) {
+      return { kind: 'error', cause };
     }
     switch (directive.kind) {
       case 'ok':
@@ -113,24 +114,24 @@ export class Resolver {
       }
       case 'proxy': {
         if (RLS().proxyDepth > MAX_RECURSIVE_DEPTH) {
-          console.error('[verso] max proxy depth exceeded!');
-          return { kind: 'error' };
+          const cause = new Error('[verso] max proxy depth exceeded!');
+          return { kind: 'error', cause };
         }
         RLS().proxyDepth++;
         const { routeName: proxiedRouteName, routeParams: proxiedRouteParams } = directive;
         if (proxiedRouteName === routeName) {
-          console.error(`[verso] a route cannot proxy itself! '${proxiedRouteName}'`);
-          return { kind: 'error' };
+          const cause = new Error(`[verso] a route cannot proxy itself! '${proxiedRouteName}'`);
+          return { kind: 'error', cause };
         }
         const proxiedRouteConfig = this.routes[proxiedRouteName];
         if (!proxiedRouteConfig) {
-          console.error(`[verso] proxy route does not exist! '${proxiedRouteName}'`);
-          return { kind: 'error' };
+          const cause = new Error(`[verso] proxy route does not exist! '${proxiedRouteName}'`);
+          return { kind: 'error', cause };
         }
         const { method } = versoRequest; // reuse original method
         if (!routeAcceptsMethod(proxiedRouteConfig, method)) {
-          console.error(`[verso] proxied route '${proxiedRouteName}' does not handle HTTP method '${method}'`);
-          return { kind: 'error' };
+          const cause = new Error(`[verso] proxied route '${proxiedRouteName}' does not handle HTTP method '${method}'`);
+          return { kind: 'error', cause };
         }
         const proxiedRoute: RouteMatch = {
           routeName: proxiedRouteName,

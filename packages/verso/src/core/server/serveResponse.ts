@@ -46,8 +46,7 @@ export function serveResponse({
       case 'not-found':
         return next(); // passthrough to fallback 404 handler
       case 'error':
-        // TODO pass the error object up to here instead of logging it internally?
-        throw new Error('resolution error');
+        throw new Error('[verso] Error during route resolution', { cause: resolution.cause });
       case 'response':
         break;
       default:

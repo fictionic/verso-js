@@ -277,3 +277,31 @@ describe('interceptors', () => {
     expect(res.status).toBe(500);
   });
 });
+
+describe('route resolution errors', () => {
+  test('an error in getRouteDirective gives a 500 and logs it as the cause', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const thrown = new Error('boom');
+    const server = createServerFactory({
+      routes: { Fail: { path: '/fail', handler: 'Fail' } },
+      middleware: [],
+      routeHandlers: {
+        Fail: defineEndpoint(() => ({
+          getRouteDirective: () => { throw thrown; },
+          getContentType: () => 'text/plain',
+          getResponseData: () => '',
+        })),
+      },
+      settings: fillServerSettings(),
+      resolvedInterceptors: [],
+    })(runtimeWith());
+
+    const res = await server.serve(new Request(`https://${HOST}/fail`), { ip: null });
+
+    expect(res.status).toBe(500);
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ cause: thrown }),
+    );
+  });
+});

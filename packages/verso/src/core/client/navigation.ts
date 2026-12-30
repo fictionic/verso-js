@@ -1,3 +1,4 @@
+import {exhaustive} from "../../util/invariant";
 import {didAbort, getAbortPromise, initAbort} from "../common/abort";
 import {MAX_RECURSIVE_DEPTH} from "../common/constants";
 import type {StandardizedPage} from "../common/handler/Page";
@@ -199,7 +200,17 @@ export class ClientNavigationManager {
       throw new Error('max resolution depth exceeded!');
     }
     const resolution = await this.resolver.resolveRoute(req);
-    if (resolution.kind !== 'response') throw new Error('resolution failed; aborting');
+    switch (resolution.kind) {
+      case 'not-found':
+        throw new Error('[verso] Failed to resolve route: no route matched the request');
+      case 'error':
+        throw new Error('[verso] Error during route resolution', { cause: resolution.cause });
+      case 'response':
+        // logic continues below
+        break;
+      default:
+        exhaustive(resolution);
+    }
     const { routeName, redirectLocation, handler } = resolution;
     if (redirectLocation) {
       const url = new URL(redirectLocation, window.location.origin);

@@ -101,15 +101,15 @@ describe('Resolver', () => {
       expect(res.routeName).toBe('specific');
     });
 
-    test('matched route with null getRouteHandler -> kind: error, logs error', async () => {
+    test('matched route with null getRouteHandler -> kind: error with a cause', async () => {
       const routes: RoutesMap = {
         home: { path: '/', handler: 'HomeHandler' },
       };
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const resolver = new Resolver(routes, () => null, []);
       const res = await withRLS(() => resolver.resolveRoute(makeRequest('/')));
       expect(res.kind).toBe('error');
-      expect(consoleSpy).toHaveBeenCalledWith(expect.stringContaining('no handler for route'));
+      if (res.kind !== 'error') return;
+      expect(res.cause).toHaveProperty('message', expect.stringContaining('no handler for route'));
     });
 
     test('route params reach the handler via ctx.getRoute().params', async () => {
@@ -371,30 +371,30 @@ describe('Resolver', () => {
       expect(res.statusCode).toBe(200);
     });
 
-    test('a route proxying itself -> kind: error, logs error', async () => {
+    test('a route proxying itself -> kind: error with a cause', async () => {
       const routes: RoutesMap = { self: { path: '/self', handler: 'Self' } };
       const selfHandler = definePage(() => ({
         getRouteDirective: () => ({ kind: 'proxy', routeName: 'self' }),
         getElements: () => [],
       }));
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const resolver = new Resolver(routes, () => selfHandler, []);
       const res = await withRLS(() => resolver.resolveRoute(makeRequest('/self')));
       expect(res.kind).toBe('error');
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('cannot proxy itself'));
+      if (res.kind !== 'error') return;
+      expect(res.cause).toHaveProperty('message', expect.stringContaining('cannot proxy itself'));
     });
 
-    test('proxy to a non-existent route -> kind: error, logs error', async () => {
+    test('proxy to a non-existent route -> kind: error with a cause', async () => {
       const routes: RoutesMap = { a: { path: '/a', handler: 'A' } };
       const aHandler = definePage(() => ({
         getRouteDirective: () => ({ kind: 'proxy', routeName: 'nonexistent' }),
         getElements: () => [],
       }));
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const resolver = new Resolver(routes, (name) => name === 'a' ? aHandler : null, []);
       const res = await withRLS(() => resolver.resolveRoute(makeRequest('/a')));
       expect(res.kind).toBe('error');
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('proxy route does not exist'));
+      if (res.kind !== 'error') return;
+      expect(res.cause).toHaveProperty('message', expect.stringContaining('proxy route does not exist'));
     });
 
     test('proxy to a route with a lowercase method in its config -> resolves the target route', async () => {
@@ -418,7 +418,7 @@ describe('Resolver', () => {
       expect(res.routeName).toBe('b');
     });
 
-    test('proxy to a route that does not accept the request method -> kind: error, logs error', async () => {
+    test('proxy to a route that does not accept the request method -> kind: error with a cause', async () => {
       const routes: RoutesMap = {
         a: { path: '/a', handler: 'A', method: 'POST' },
         b: { path: '/b', handler: 'B', method: 'GET' },
@@ -432,14 +432,14 @@ describe('Resolver', () => {
         getElements: () => [],
       }));
       const handlers: Record<string, AnyDef> = { a: aHandler, b: bHandler };
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const resolver = new Resolver(routes, (name) => handlers[name] ?? null, []);
       const res = await withRLS(() => resolver.resolveRoute(makeRequest('/a', 'POST')));
       expect(res.kind).toBe('error');
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('does not handle HTTP method'));
+      if (res.kind !== 'error') return;
+      expect(res.cause).toHaveProperty('message', expect.stringContaining('does not handle HTTP method'));
     });
 
-    test('a mutual proxy cycle exceeding max depth -> kind: error, logs error', async () => {
+    test('a mutual proxy cycle exceeding max depth -> kind: error with a cause', async () => {
       // ping <-> pong: neither proxies *itself*, so it evades the self-proxy
       // guard and instead exhausts the recursion-depth limit.
       const routes: RoutesMap = {
@@ -455,29 +455,27 @@ describe('Resolver', () => {
         getElements: () => [],
       }));
       const handlers: Record<string, AnyDef> = { ping: pingHandler, pong: pongHandler };
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const resolver = new Resolver(routes, (name) => handlers[name] ?? null, []);
       const res = await withRLS(() => resolver.resolveRoute(makeRequest('/ping')));
       expect(res.kind).toBe('error');
-      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('max proxy depth exceeded'));
+      if (res.kind !== 'error') return;
+      expect(res.cause).toHaveProperty('message', expect.stringContaining('max proxy depth exceeded'));
     });
   });
 
   describe('Errors', () => {
-    test('getRouteDirective throws -> kind: error, logs error, does not propagate', async () => {
+    test('getRouteDirective throws -> kind: error with the thrown value as cause, does not propagate', async () => {
       const routes: RoutesMap = { p: { path: '/p', handler: 'H' } };
+      const thrown = new Error('directive failure');
       const handler = definePage(() => ({
-        getRouteDirective: () => { throw new Error('directive failure'); },
+        getRouteDirective: () => { throw thrown; },
         getElements: () => [],
       }));
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
       const resolver = new Resolver(routes, () => handler, []);
       const res = await withRLS(() => resolver.resolveRoute(makeRequest('/p')));
       expect(res.kind).toBe('error');
-      expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('error during getRouteDirective'),
-        expect.any(Error),
-      );
+      if (res.kind !== 'error') return;
+      expect(res.cause).toBe(thrown);
     });
   });
 

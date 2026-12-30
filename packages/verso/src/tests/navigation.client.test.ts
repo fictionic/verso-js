@@ -202,7 +202,8 @@ describe('ClientNavigationManager', () => {
   describe('failure before commit', () => {
     test.each<[string, () => Promise<RouteResolution>, string]>([
       ['a resolver error', async () => { throw new Error('boom'); }, 'boom'],
-      ['no route match', async () => ({ kind: 'not-found' }), 'resolution failed'],
+      ['no route match', async () => ({ kind: 'not-found' }), 'no route matched'],
+      ['a resolution error', async () => ({ kind: 'error', cause: new Error('boom') }), 'Error during route resolution'],
       ['a response with no handler', async () => ({ kind: 'response', routeName: 'x', statusCode: 200 }), 'no page handler'],
       ['an endpoint', async () => ({ kind: 'response', routeName: 'x', statusCode: 200, handler: stubEndpoint() }), 'only supports page handlers'],
     ])('%s rejects and reverts to the previous idle state', async (_, resolve, message) => {
@@ -218,6 +219,14 @@ describe('ClientNavigationManager', () => {
       expect(statuses).toEqual(['pending', 'idle']);
       // the same object, so useSyncExternalStore sees no change from before the navigation
       expect(manager.getState()).toBe(before);
+    });
+
+    test('a resolution error rejects with the resolution cause', async () => {
+      const cause = new Error('boom');
+      resolveRoute.mockResolvedValueOnce({ kind: 'error', cause });
+      await expect(
+        manager.requestNavigation(makeStart('http://localhost/x'), vi.fn(async () => {})),
+      ).rejects.toHaveProperty('cause', cause);
     });
 
     test('a failure after superseding another navigation reverts to the last settled state', async () => {
