@@ -233,7 +233,8 @@ export default async function verso(_opts?: Partial<PluginOptions>): Promise<Plu
               `Got:\n  client: ${clientOutDir}\n  ssr:    ${ssrOutDir}`
           );
         }
-        resolvedSharedOutDir = clientParent;
+
+        resolvedSharedOutDir = path.resolve(resolvedRootDir, clientParent);
 
         resolvedPublicDir = config.publicDir || null;
       },
